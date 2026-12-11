@@ -1066,15 +1066,18 @@ class MuseEngine:
         "  if(el.closest('form, [class*=chat-user-bubble], [class*=\"group/msg\"]')) return;"
         "  var v = el.querySelector('video') || (el.tagName === 'VIDEO' ? el : null);"
         "  var img = el.querySelector('img') || (el.tagName === 'IMG' ? el : null);"
-        "  var isVid = (tid || '').includes('video') || !!v;"
+        "  var isWrapper = el.getAttribute('data-hatch-video-wrapper') === 'true';"
+        "  var isVid = (tid || '').includes('video') || !!v || isWrapper;"
         "  var primary = isVid ? (v || img) : (img || v);"
-        "  var src = primary ? (primary.currentSrc || primary.src || '') : '';"
+        "  var src = primary ? (primary.currentSrc || primary.src || '') : (el.getAttribute('data-hatch-video-poster') || '');"
         "  if(src && !seen.has(src)){"
         "    seen.add(src);"
         "    list.push({"
         "      tid: tid || el.getAttribute('data-testid') || (isVid ? 'video' : 'image'),"
-        "      hasVideo: !!v,"
+        "      hasVideo: !!v || isWrapper,"
         "      hasImg: !!img,"
+        "      isVideoWrapper: isWrapper,"
+        "      mediaId: el.getAttribute('data-hatch-thread-media') || '',"
         "      src: src,"
         "      vSrc: v ? (v.currentSrc || v.src || '') : '',"
         "      iSrc: img ? (img.currentSrc || img.src || '') : '',"
@@ -1083,6 +1086,7 @@ class MuseEngine:
         "    });"
         "  }"
         "}"
+        "document.querySelectorAll('[data-hatch-video-wrapper=\"true\"]').forEach(function(a){ addEl(a, 'video-wrapper'); });"
         "document.querySelectorAll('[data-testid^=\"hatch-chat-attachment-presentation-\"]').forEach(function(a){ addEl(a, a.getAttribute('data-testid')); });"
         "document.querySelectorAll('div[class*=\"hatch-agent-bubble-bg\"] img, div[class*=\"hatch-agent-bubble-bg\"] video').forEach(function(m){"
         "  var s = m.currentSrc || m.src || '';"
@@ -1768,6 +1772,62 @@ class MuseEngine:
             log.warning("查看器里没有出现比 %sx%s 更大的图片，先返回缩略图", w, h)
         return best
 
+    def _full_video_src(self, att: dict, timeout: float = 25.0) -> str | None:
+        """点击懒加载的 [data-hatch-video-wrapper="true"] 封面卡片，等待弹窗内真正 <video> 出现并返回其 src。"""
+        media_id = att.get("mediaId") or ""
+        src = att.get("src") or ""
+        open_js = (
+            "(function(mid, src){"
+            "  var el = mid ? document.querySelector('[data-hatch-thread-media=\"' + mid + '\"]') : null;"
+            "  if (!el && src) {"
+            "    el = Array.from(document.querySelectorAll('[data-hatch-video-wrapper=\"true\"]')).find(function(x){"
+            "      var img = x.querySelector('img');"
+            "      return x.getAttribute('data-hatch-video-poster') === src || (img && (img.currentSrc === src || img.src === src));"
+            "    });"
+            "  }"
+            "  if (!el) {"
+            "    var all = document.querySelectorAll('[data-hatch-video-wrapper=\"true\"]');"
+            "    el = all.length ? all[all.length - 1] : null;"
+            "  }"
+            "  if (!el) return 'not-found';"
+            "  el.scrollIntoView({block:'center', inline:'nearest'});"
+            "  el.click();"
+            "  return 'clicked';"
+            "})(%s, %s)"
+        ) % (json.dumps(media_id), json.dumps(src))
+        try:
+            opened = self.page.js(open_js)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("点击视频封面卡片失败: %s", exc)
+            return None
+        if opened != "clicked":
+            log.warning("未找到视频封面卡片 (%s)", opened)
+            return None
+
+        find_video_js = (
+            "(function(){"
+            "  var vids = Array.from(document.querySelectorAll('video'));"
+            "  for (var i = vids.length - 1; i >= 0; i--) {"
+            "    var v = vids[i];"
+            "    var s = v.currentSrc || v.src || (v.querySelector('source') ? v.querySelector('source').src : '');"
+            "    if (s) return s;"
+            "  }"
+            "  return '';"
+            "})()"
+        )
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            time.sleep(0.5)
+            try:
+                vsrc = self.page.js(find_video_js) or ""
+            except Exception:  # noqa: BLE001
+                vsrc = ""
+            if vsrc:
+                log.info("点击视频卡片后获取到真实视频地址: %s", vsrc[:120])
+                return vsrc
+        log.warning("点击视频卡片后 %ss 内未出现 <video> 地址", timeout)
+        return None
+
     def _close_viewer(self):
         try:
             self.page.js(self._CLOSE_VIEWER_JS)
@@ -2098,6 +2158,12 @@ class MuseEngine:
             data = mime = url = None
             selected_src = (att.get("vSrc") if expect == "video" else None) or att.get("src") or ""
             out_w, out_h = att.get("w"), att.get("h")
+            opened_video_viewer = False
+            if expect == "video" and not att.get("vSrc") and att.get("isVideoWrapper"):
+                vsrc = self._full_video_src(att)
+                if vsrc:
+                    selected_src = vsrc
+                    opened_video_viewer = True
             full = self._full_image_src(att) if expect == "image" else None
             if full:
                 try:
@@ -2113,6 +2179,10 @@ class MuseEngine:
                     data, mime, url = self.extract_bytes(selected_src, expect=expect)
             except Exception:  # noqa: BLE001
                 self._debug_dump("extract-fail")
+                raise
+            finally:
+                if opened_video_viewer:
+                    self._close_viewer()
 
             if data and hashlib.sha256(data).hexdigest() in upload_hashes:
                 log.warning("命中的附件是本次上传的参考素材，忽略并继续等待: %s", selected_src[:80])
