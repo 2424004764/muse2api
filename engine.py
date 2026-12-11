@@ -1773,9 +1773,24 @@ class MuseEngine:
         return best
 
     def _full_video_src(self, att: dict, timeout: float = 25.0) -> str | None:
-        """点击懒加载的 [data-hatch-video-wrapper="true"] 封面卡片，等待弹窗内真正 <video> 出现并返回其 src。"""
+        """点击懒加载的 [data-hatch-video-wrapper="true"] 封面卡片，等待弹窗内真正的新 <video> 出现并返回其 src。"""
         media_id = att.get("mediaId") or ""
         src = att.get("src") or ""
+        list_videos_js = (
+            "(function(){"
+            "  var out = [];"
+            "  document.querySelectorAll('video').forEach(function(v){"
+            "    var s = v.currentSrc || v.src || (v.querySelector('source') ? v.querySelector('source').src : '');"
+            "    if (s) out.push(s);"
+            "  });"
+            "  return JSON.stringify(out);"
+            "})()"
+        )
+        try:
+            before_vids = set(json.loads(self.page.js(list_videos_js) or "[]"))
+        except Exception:  # noqa: BLE001
+            before_vids = set()
+
         open_js = (
             "(function(mid, src){"
             "  var el = mid ? document.querySelector('[data-hatch-thread-media=\"' + mid + '\"]') : null;"
@@ -1804,28 +1819,32 @@ class MuseEngine:
             log.warning("未找到视频封面卡片 (%s)", opened)
             return None
 
-        find_video_js = (
-            "(function(){"
-            "  var vids = Array.from(document.querySelectorAll('video'));"
-            "  for (var i = vids.length - 1; i >= 0; i--) {"
+        find_new_video_js = (
+            "(function(beforeList){"
+            "  var before = new Set(beforeList || []);"
+            "  var roots = Array.from(document.querySelectorAll('[role=\"dialog\"], [data-slot=\"dialog-content\"]'));"
+            "  var vids = [];"
+            "  roots.forEach(function(r){ r.querySelectorAll('video').forEach(function(v){ vids.push(v); }); });"
+            "  document.querySelectorAll('video').forEach(function(v){ if (vids.indexOf(v) < 0) vids.push(v); });"
+            "  for (var i = 0; i < vids.length; i++) {"
             "    var v = vids[i];"
             "    var s = v.currentSrc || v.src || (v.querySelector('source') ? v.querySelector('source').src : '');"
-            "    if (s) return s;"
+            "    if (s && !before.has(s)) return s;"
             "  }"
             "  return '';"
-            "})()"
-        )
+            "})(%s)"
+        ) % json.dumps(list(before_vids))
         deadline = time.time() + timeout
         while time.time() < deadline:
             time.sleep(0.5)
             try:
-                vsrc = self.page.js(find_video_js) or ""
+                vsrc = self.page.js(find_new_video_js) or ""
             except Exception:  # noqa: BLE001
                 vsrc = ""
             if vsrc:
-                log.info("点击视频卡片后获取到真实视频地址: %s", vsrc[:120])
+                log.info("点击视频卡片后获取到真实新视频地址: %s", vsrc[:120])
                 return vsrc
-        log.warning("点击视频卡片后 %ss 内未出现 <video> 地址", timeout)
+        log.warning("点击视频卡片后 %ss 内未出现新的 <video> 地址", timeout)
         return None
 
     def _close_viewer(self):
