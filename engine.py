@@ -1323,10 +1323,10 @@ class MuseEngine:
                 v_src = att.get("vSrc") or ""
                 w = att.get("w", 0) or 0
                 h = att.get("h", 0) or 0
-                # 视频任务禁止用封面 src 冒充成品；无 vSrc 时仅接受显式视频后缀的 src
+                # 视频任务禁止用封面 src 冒充成品；无 vSrc 时仅接受懒加载视频卡片或显式视频后缀的 src
                 if expect == "video":
                     check_src = v_src if v_src else (
-                        src if src.endswith((".mp4", ".webm", ".mov")) else ""
+                        src if (att.get("isVideoWrapper") or src.endswith((".mp4", ".webm", ".mov"))) else ""
                     )
                 else:
                     check_src = src
