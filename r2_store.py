@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import mimetypes
 import os
+import time
 from pathlib import Path
 
 log = logging.getLogger("muse2api.r2")
@@ -56,8 +57,12 @@ class R2Store:
         key = f"{self.prefix}/{name}" if self.prefix else name
         ctype, _ = mimetypes.guess_type(name)
         extra = {"ContentType": ctype} if ctype else {}
+        t0 = time.perf_counter()
+        size = local_path.stat().st_size
         try:
             self._get_client().upload_file(str(local_path), self.bucket, key, ExtraArgs=extra or None)
+            elapsed = time.perf_counter() - t0
+            log.info("R2 direct upload ok: %s (%d bytes) in %.2fs", name, size, elapsed)
             if self.delete_local:
                 try:
                     local_path.unlink(missing_ok=True)
@@ -65,7 +70,8 @@ class R2Store:
                     pass
             return f"{self.public_base}/{key}"
         except Exception as exc:
-            log.warning("R2 direct upload failed for %s: %s", name, exc)
+            elapsed = time.perf_counter() - t0
+            log.warning("R2 direct upload failed for %s after %.2fs: %s", name, elapsed, exc)
             return None
 
 
