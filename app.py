@@ -1087,10 +1087,14 @@ def build_video_prompt(r: VideoRequest, kinds: list[str] | None = None) -> str:
 def media_url(name: str) -> str:
     """媒体地址。
 
-    配了 public_base 就返回**绝对 URL** —— OpenAI 兼容客户端（以及各类智能体
-    平台）拿到 data[].url 后一般会直接渲染或下载，相对路径会被解析到客户端
-    自己的域名上，导致 404。public_base 为空时退回相对路径。
+    若配置了 R2 直传，则优先直传并返回 R2 公开 URL；否则返回本地 /v1/media/{name}。
     """
+    from r2_store import r2_store
+
+    if r2_store.enabled:
+        r2_url = r2_store.upload_media(MEDIA_DIR / name, name)
+        if r2_url:
+            return r2_url
     base = _public_base()
     return f"{base}/v1/media/{name}" if base else f"/v1/media/{name}"
 
