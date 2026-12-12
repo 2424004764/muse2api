@@ -1,13 +1,11 @@
 """Optional direct-to-R2/S3 uploader for muse2api."""
 from __future__ import annotations
 
-import logging
 import mimetypes
 import os
+import threading
 import time
 from pathlib import Path
-
-log = logging.getLogger("muse2api.r2")
 
 try:
     import boto3
@@ -15,6 +13,26 @@ try:
 except ImportError:  # pragma: no cover
     boto3 = None
     Config = None
+
+
+class _UploadProgress:
+    def __init__(self, name: str, total: int) -> None:
+        self.name = name
+        self.total = max(1, total)
+        self.seen = 0
+        self.last_pct = -10
+        self._lock = threading.Lock()
+
+    def __call__(self, bytes_amount: int) -> None:
+        with self._lock:
+            self.seen += bytes_amount
+            pct = min(100, int(self.seen * 100 / self.total))
+            if pct >= self.last_pct + 10 or pct == 100:
+                self.last_pct = pct
+                print(
+                    f"[R2] 上传进度: {self.name} {pct}% ({self.seen}/{self.total} bytes)",
+                    flush=True,
+                )
 
 
 class R2Store:
@@ -59,19 +77,31 @@ class R2Store:
         extra = {"ContentType": ctype} if ctype else {}
         t0 = time.perf_counter()
         size = local_path.stat().st_size
+        print(
+            f"[R2] 开始直传: {name} ({size / 1024 / 1024:.2f} MB) -> {self.bucket}/{key}",
+            flush=True,
+        )
         try:
-            self._get_client().upload_file(str(local_path), self.bucket, key, ExtraArgs=extra or None)
+            self._get_client().upload_file(
+                str(local_path),
+                self.bucket,
+                key,
+                ExtraArgs=extra or None,
+                Callback=_UploadProgress(name, size),
+            )
             elapsed = time.perf_counter() - t0
-            log.info("R2 direct upload ok: %s (%d bytes) in %.2fs", name, size, elapsed)
+            url = f"{self.public_base}/{key}"
+            print(f"[R2] 直传完成: {name} 耗时 {elapsed:.2f}s -> {url}", flush=True)
             if self.delete_local:
                 try:
                     local_path.unlink(missing_ok=True)
+                    print(f"[R2] 已清理本地临时文件: {name}", flush=True)
                 except Exception:
                     pass
-            return f"{self.public_base}/{key}"
+            return url
         except Exception as exc:
             elapsed = time.perf_counter() - t0
-            log.warning("R2 direct upload failed for %s after %.2fs: %s", name, elapsed, exc)
+            print(f"[R2] 直传失败: {name} 耗时 {elapsed:.2f}s 错误: {exc}", flush=True)
             return None
 
 
