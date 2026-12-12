@@ -1089,10 +1089,11 @@ def media_url(name: str) -> str:
 
     若配置了 R2 直传，则优先直传并返回 R2 公开 URL；否则返回本地 /v1/media/{name}。
     """
+    from pathlib import Path
     from r2_store import r2_store
 
     if r2_store.enabled:
-        r2_url = r2_store.upload_media(MEDIA_DIR / name, name)
+        r2_url = r2_store.upload_media(Path(CFG.media_dir) / name, name)
         if r2_url:
             return r2_url
     base = _public_base()
