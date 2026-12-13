@@ -1081,6 +1081,7 @@ def build_video_prompt(r: VideoRequest, kinds: list[str] | None = None) -> str:
         parts.append(f"画质规格：{r.resolution}")
     if r.extra:
         parts.append(r.extra)
+    parts.append("画面保持纯净，严禁出现任何价格标签、促销贴纸、二维码或购买按钮")
     return "，".join(parts)
 
 
