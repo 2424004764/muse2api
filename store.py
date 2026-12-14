@@ -240,6 +240,24 @@ class Store:
                 _write(self.cfg.accounts_file, self.accounts)
             return {"total": len(self.accounts), "changed": changed, "enabled": enabled}
 
+    def export_accounts(self, ids: list[str] | None = None) -> list[dict]:
+        with _LOCK:
+            id_set = set(ids) if ids else None
+            out = []
+            for a in self.accounts:
+                if id_set is not None and a["id"] not in id_set:
+                    continue
+                item = {
+                    "label": a.get("label") or "",
+                    "cookies": dict(a.get("cookies") or {}),
+                    "cookies_exp": dict(a.get("cookies_exp") or {}),
+                    "enabled": bool(a.get("enabled", True)),
+                }
+                if a.get("proxy"):
+                    item["proxy"] = dict(a["proxy"])
+                out.append(item)
+            return out
+
     def pick_account(self, preferred_id: str | None = None, rotate: bool = True,
                      force_rotate: bool = False, exclude_id: str | None = None,
                      exclude_ids: set[str] | list[str] | None = None,

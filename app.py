@@ -719,6 +719,14 @@ class AccountBatchEnabled(BaseModel):
     enabled: bool
 
 
+class AccountExportRequest(BaseModel):
+    ids: list[str] = Field(default_factory=list)
+
+
+class AccountImportRequest(BaseModel):
+    accounts: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class ProxyTestRequest(BaseModel):
     proxy: AccountProxy
 
@@ -2516,6 +2524,60 @@ def batch_set_accounts_enabled(req: AccountBatchEnabled, _=Depends(auth)):
         result = store.set_all_accounts_enabled(req.enabled)
         ACCOUNT_POOL.cond.notify_all()
         return result
+
+
+@app.post("/admin/accounts/export")
+def export_accounts(req: AccountExportRequest, _=Depends(auth)):
+    items = store.export_accounts(req.ids)
+    return {"accounts": items, "count": len(items), "exported_at": int(time.time())}
+
+
+@app.post("/admin/accounts/import")
+def import_accounts(req: AccountImportRequest, _=Depends(auth)):
+    if not req.accounts:
+        raise HTTPException(400, "JSON 中没有可导入的账号")
+    added: list[dict] = []
+    seen: list[dict] = []
+    skipped = 0
+    for raw in req.accounts:
+        if not isinstance(raw, dict):
+            skipped += 1
+            continue
+        cookies: dict[str, str] = {}
+        raw_ck = raw.get("cookies")
+        if isinstance(raw_ck, dict):
+            cookies.update({str(k): str(v) for k, v in raw_ck.items() if k and v is not None})
+        elif isinstance(raw_ck, str):
+            cookies.update(parse_cookie_text(raw_ck))
+        if raw.get("cookie_header") and isinstance(raw.get("cookie_header"), str):
+            cookies.update(parse_cookie_text(raw["cookie_header"]))
+        if not cookies:
+            skipped += 1
+            continue
+        raw_exp = raw.get("cookies_exp") or raw.get("expires")
+        exp = raw_exp if isinstance(raw_exp, dict) else None
+        label = str(raw.get("label") or "").strip()
+        acc = store.add_account(cookies, label, cookies_exp=exp)
+        updates: dict[str, Any] = {}
+        if "enabled" in raw and isinstance(raw["enabled"], bool):
+            updates["enabled"] = raw["enabled"]
+        raw_proxy = raw.get("proxy")
+        if isinstance(raw_proxy, dict) and raw_proxy.get("server"):
+            updates["proxy"] = {k: v for k, v in raw_proxy.items()
+                                if k in ("server", "username", "password") and v}
+        if updates:
+            acc = store.update_account(acc["id"], **updates)
+        seen.append(cookies)
+        added.append({"id": acc["id"], "label": acc["label"],
+                      "cookie_count": len(cookies),
+                      "expires_at": acc.get("expires_at")})
+    if not added:
+        raise HTTPException(400, "JSON 中未解析到任何有效账号（缺少 cookies）")
+    missing = [n for n in ESSENTIAL_COOKIES if not any(n in c for c in seen)]
+    return {"added": added, "count": len(added), "skipped": skipped,
+            "essential_missing": missing,
+            "warning": (f"缺少核心 cookie：{', '.join(missing)}，该账号可能无法生成"
+                        if missing else "")}
 
 
 @app.patch("/admin/accounts/{aid}")

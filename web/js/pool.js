@@ -111,8 +111,14 @@ async function loadPool(){
     }
 
     if (!accounts.length){
-      $('poolBody').innerHTML = '<tr><td colspan="10" class="empty">还没有账号。去「获取 Cookie」页签按三步导入一个</td></tr>';
+      selectedAccountIds.clear();
+      syncSelectionUi();
+      $('poolBody').innerHTML = '<tr><td colspan="11" class="empty">还没有账号。去「获取 Cookie」页签按三步导入一个</td></tr>';
       return;
+    }
+    const validIds = new Set(accounts.map(a => a.id));
+    for (const id of [...selectedAccountIds]) {
+      if (!validIds.has(id)) selectedAccountIds.delete(id);
     }
     $('poolBody').innerHTML = accounts.map(a => {
       const ok = a.ok;
@@ -121,7 +127,9 @@ async function loadPool(){
                   : ok === false ? '<span class="badge bad">● 异常</span>'
                   : '<span class="badge warn">○ 未检测</span>';
       const miss = a.essential_ok ? '' : ' <span class="badge bad" title="缺少核心 cookie，无法生成">缺核心</span>';
+      const checked = selectedAccountIds.has(a.id) ? 'checked' : '';
       return `<tr>
+        <td style="text-align:center"><input type="checkbox" class="pool-row-check" data-id="${esc(a.id)}" ${checked} onchange="toggleSelectAccount('${esc(a.id)}', this.checked)"></td>
         <td><b>${esc(a.label)}</b><div class="mono ellip proxy-summary" title="${esc(a.proxy?.server || '默认网络')}">${esc(a.proxy?.server || '默认网络')}</div>${proxyStatus(a)}</td>
         <td class="mono">${esc(a.id)}</td>
         <td>${badge}${miss}</td>
@@ -148,10 +156,11 @@ async function loadPool(){
         </div></td>
       </tr>`;
     }).join('');
+    syncSelectionUi();
   }catch(e){
     $('poolBody').innerHTML = authOK === false
-      ? '<tr><td colspan="10" class="empty">🔑 请先在右上角填入 API Key 并点「保存」</td></tr>'
-      : `<tr><td colspan="10" class="empty">加载失败：${esc(e.message)}</td></tr>`;
+      ? '<tr><td colspan="11" class="empty">🔑 请先在右上角填入 API Key 并点「保存」</td></tr>'
+      : `<tr><td colspan="11" class="empty">加载失败：${esc(e.message)}</td></tr>`;
   }
 }
 
@@ -340,6 +349,89 @@ async function keepaliveAll(){
   finally{
     if (btn) { btn.disabled = false; btn.innerText = '⚡ 一键保活所有账号'; }
   }
+}
+
+const selectedAccountIds = new Set();
+
+function syncSelectionUi(){
+  const total = accounts.length;
+  const count = selectedAccountIds.size;
+  const allCb = $('poolSelectAll');
+  if (allCb) {
+    allCb.checked = total > 0 && count === total;
+    allCb.indeterminate = count > 0 && count < total;
+  }
+  const btn = $('btnExportSelected');
+  if (btn) {
+    btn.disabled = count === 0;
+    btn.textContent = count > 0 ? `导出所选 JSON (${count})` : '导出所选 JSON';
+  }
+}
+
+function toggleSelectAccount(id, checked){
+  if (checked) selectedAccountIds.add(id);
+  else selectedAccountIds.delete(id);
+  syncSelectionUi();
+}
+
+function toggleSelectAllAccounts(checked){
+  selectedAccountIds.clear();
+  if (checked) accounts.forEach(a => selectedAccountIds.add(a.id));
+  document.querySelectorAll('.pool-row-check').forEach(cb => { cb.checked = checked; });
+  syncSelectionUi();
+}
+
+async function exportSelectedAccounts(){
+  const ids = [...selectedAccountIds];
+  if (!ids.length) { toast('请先勾选要导出的账号', 'warn'); return; }
+  const btn = $('btnExportSelected');
+  if (btn) btn.disabled = true;
+  try{
+    const r = await api('/admin/accounts/export', {
+      method: 'POST',
+      body: JSON.stringify({ids}),
+    });
+    const payload = JSON.stringify({
+      exported_at: r.exported_at || Math.floor(Date.now() / 1000),
+      count: (r.accounts || []).length,
+      accounts: r.accounts || [],
+    }, null, 2);
+    const blob = new Blob([payload], {type: 'application/json;charset=utf-8'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    a.href = url;
+    a.download = `muse2api-accounts-${ts}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toast(`已导出 ${r.count || ids.length} 个账号`, 'ok');
+  }catch(e){ toast('导出失败：' + e.message, 'bad'); }
+  finally{ syncSelectionUi(); }
+}
+
+async function importAccountsJsonFile(input){
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  try{
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    let list = [];
+    if (Array.isArray(parsed)) list = parsed;
+    else if (parsed && Array.isArray(parsed.accounts)) list = parsed.accounts;
+    else if (parsed && typeof parsed === 'object' && (parsed.cookies || parsed.cookie_header)) list = [parsed];
+    if (!list.length) { toast('JSON 文件中没有可导入的账号数据', 'warn'); return; }
+    const r = await api('/admin/accounts/import', {
+      method: 'POST',
+      body: JSON.stringify({accounts: list}),
+    });
+    const skippedNote = r.skipped ? `，跳过 ${r.skipped} 条无效项` : '';
+    if (r.warning) toast(`已导入 ${r.count} 个账号${skippedNote}（${r.warning}）`, 'warn');
+    else toast(`已导入 ${r.count} 个账号${skippedNote}`, 'ok');
+    loadPool();
+  }catch(e){ toast('导入 JSON 失败：' + e.message, 'bad'); }
+  finally{ input.value = ''; }
 }
 
 async function toggleAllAccounts(enabled){

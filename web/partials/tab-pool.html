@@ -70,6 +70,8 @@
           </div>
           <div class="add-acc-actions">
             <button class="primary-lg" onclick="addAccount(false)">导入账号</button>
+            <button class="secondary" type="button" onclick="document.getElementById('importJsonFile').click()">导入 JSON</button>
+            <input type="file" id="importJsonFile" accept=".json,application/json" style="display:none" onchange="importAccountsJsonFile(this)">
             <button class="ghost" onclick="document.getElementById('newCookie').value='';">清空</button>
           </div>
         </div>
@@ -86,6 +88,7 @@
           <span class="badge ok" id="keepaliveBadge" style="font-size:11px">● 自动保活轮转中 (30m)</span>
         </div>
         <div class="card-bar-right" style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="secondary" id="btnExportSelected" onclick="exportSelectedAccounts()" disabled style="font-size:12px;padding:6px 14px">导出所选 JSON</button>
           <button class="secondary" id="btnEnableAll" onclick="toggleAllAccounts(true)" style="font-size:12px;padding:6px 14px">一键全部启用</button>
           <button class="danger" id="btnDisableAll" onclick="toggleAllAccounts(false)" style="font-size:12px;padding:6px 14px">一键全部禁用</button>
           <button class="secondary" id="btnKeepaliveAll" onclick="keepaliveAll()" style="font-size:12px;padding:6px 14px">⚡ 一键保活所有账号</button>
@@ -94,10 +97,11 @@
       <div class="hint" data-i18n="keepalive-hint">系统已开启<b>后台每 15 分钟双层静默保活（48h VM 续租 + One-Tap 30d/90d 自动免密续签）</b>与<b>多账号公平轮转（LRU）</b>；「测试」会真实打开 muse.ai 验证会话。</div>
       <div class="tblwrap"><table>
         <thead><tr>
+          <th style="width:36px;text-align:center"><input type="checkbox" id="poolSelectAll" onchange="toggleSelectAllAccounts(this.checked)" title="全选 / 取消全选"></th>
           <th>标签</th><th>账号 ID</th><th>状态</th><th>有效期</th><th>额度</th><th data-i18n="col-enabled">启用</th><th>Cookie</th>
           <th>最后使用</th><th>备注</th><th>操作</th>
         </tr></thead>
-        <tbody id="poolBody"><tr><td colspan="10" class="empty">加载中…</td></tr></tbody>
+        <tbody id="poolBody"><tr><td colspan="11" class="empty">加载中…</td></tr></tbody>
       </table></div>
     </div>
   </section>
