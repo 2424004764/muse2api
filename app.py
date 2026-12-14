@@ -38,6 +38,7 @@ import logging
 import os
 import re
 import queue
+import secrets
 import threading
 import time
 import uuid
@@ -49,7 +50,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
                                Response, StreamingResponse)
 from pydantic import model_validator, BaseModel, Field, SecretStr, field_validator
 
-from config import CFG
+from config import CFG, validate_api_key
 from engine import (ESSENTIAL_COOKIES, MAX_REFERENCE_IMAGE_BYTES,
                     MAX_REFERENCE_IMAGES, MAX_REFERENCE_TOTAL_BYTES,
                     REFERENCE_MIME_EXT, MuseAuthError, MuseEngine, MuseGenerationError,
@@ -381,15 +382,15 @@ def resolve_model(name: str | None, default: str = "muse-image") -> str:
 # ------------------------- 鉴权 -------------------------
 def auth(authorization: str | None = Header(default=None),
          x_api_key: str | None = Header(default=None, alias="x-api-key")):
-    if not CFG.api_key:
-        return True
+    if not CFG.api_key or not CFG.api_key.strip():
+        raise HTTPException(503, "服务未配置有效的 MUSE2API_KEY，已拒绝访问")
     token = ""
     if x_api_key and x_api_key.strip():
         token = x_api_key.strip()
     elif authorization and authorization.lower().startswith("bearer "):
         parts = authorization.split(None, 1)
         token = parts[1].strip() if len(parts) > 1 else ""
-    if not token or token != CFG.api_key:
+    if not token or not secrets.compare_digest(token, CFG.api_key):
         raise HTTPException(401, "API key 无效或缺失 (需提供 x-api-key 或 Authorization: Bearer)")
     return True
 
@@ -712,6 +713,10 @@ class AccountPatch(BaseModel):
     label: str | None = None
     enabled: bool | None = None
     proxy: AccountProxy | None = None
+
+
+class AccountBatchEnabled(BaseModel):
+    enabled: bool
 
 
 class ProxyTestRequest(BaseModel):
@@ -2505,6 +2510,14 @@ def _proxy_test_identity(proxy: dict, cookies: dict | None) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+@app.post("/admin/accounts/batch-enabled")
+def batch_set_accounts_enabled(req: AccountBatchEnabled, _=Depends(auth)):
+    with ACCOUNT_POOL.cond:
+        result = store.set_all_accounts_enabled(req.enabled)
+        ACCOUNT_POOL.cond.notify_all()
+        return result
+
+
 @app.patch("/admin/accounts/{aid}")
 def patch_account(aid: str, req: AccountPatch, _=Depends(auth)):
     with ACCOUNT_POOL.cond:
@@ -3442,17 +3455,16 @@ async def admin_repo_push(payload: dict = Body(default={}), _=Depends(auth)):
 
 @app.on_event("startup")
 async def _startup():
+    try:
+        CFG.api_key = validate_api_key(CFG.api_key)
+    except ValueError as exc:
+        log.error("启动中止: %s", exc)
+        raise RuntimeError(str(exc)) from exc
     for task in list(store.tasks.values()):
         if task.get("kind") in ("image", "video") and task.get("status") in ("queued", "processing"):
             store.update_task(task["id"], status="failed", error="服务重启中断了任务，请重新提交")
     if _seed_overload_from_tasks(store.list_tasks(200)):
         log.warning("【并行生成】最近的任务遇到过 muse.ai 过载，视频将先按并行模式生成")
-    if not CFG.api_key:
-        import secrets
-        new_key = "m2a_" + secrets.token_hex(24)
-        CFG.api_key = new_key
-        _persist_env("MUSE2API_KEY", new_key)
-        log.info("🔑 未检测到 MUSE2API_KEY，已自动生成初始密钥: %s", new_key)
     asyncio.create_task(_keepalive_loop())
 
 

@@ -85,7 +85,9 @@
           </h3>
           <span class="badge ok" id="keepaliveBadge" style="font-size:11px">● 自动保活轮转中 (30m)</span>
         </div>
-        <div class="card-bar-right">
+        <div class="card-bar-right" style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="secondary" id="btnEnableAll" onclick="toggleAllAccounts(true)" style="font-size:12px;padding:6px 14px">一键全部启用</button>
+          <button class="danger" id="btnDisableAll" onclick="toggleAllAccounts(false)" style="font-size:12px;padding:6px 14px">一键全部禁用</button>
           <button class="secondary" id="btnKeepaliveAll" onclick="keepaliveAll()" style="font-size:12px;padding:6px 14px">⚡ 一键保活所有账号</button>
         </div>
       </div>

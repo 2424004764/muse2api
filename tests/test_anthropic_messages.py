@@ -155,10 +155,10 @@ class AnthropicMessagesTests(unittest.TestCase):
         )
         self.assertEqual(res_blank_key_fallback["status"], 200)
 
-    def test_auth_bypassed_when_api_key_unset(self):
+    def test_auth_rejected_when_api_key_unset(self):
         with patch.object(app.CFG, "api_key", ""):
             res = asyncio.run(asgi_post("/v1/messages", self._payload()))
-        self.assertEqual(res["status"], 200)
+        self.assertEqual(res["status"], 503)
 
     # ---- Non-streaming tests ----
 

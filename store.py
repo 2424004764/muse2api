@@ -229,6 +229,17 @@ class Store:
             _write(self.cfg.accounts_file, self.accounts)
             return len(self.accounts) != n
 
+    def set_all_accounts_enabled(self, enabled: bool) -> dict:
+        with _LOCK:
+            changed = 0
+            for a in self.accounts:
+                if bool(a.get("enabled", True)) != enabled:
+                    a["enabled"] = enabled
+                    changed += 1
+            if changed:
+                _write(self.cfg.accounts_file, self.accounts)
+            return {"total": len(self.accounts), "changed": changed, "enabled": enabled}
+
     def pick_account(self, preferred_id: str | None = None, rotate: bool = True,
                      force_rotate: bool = False, exclude_id: str | None = None,
                      exclude_ids: set[str] | list[str] | None = None,

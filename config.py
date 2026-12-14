@@ -169,4 +169,99 @@ class Config:
             os.makedirs(d, exist_ok=True)
 
 
+_MIN_API_KEY_BODY_LEN = 16
+_MIN_API_KEY_UNIQUE_CHARS = 6
+_COMMON_KEY_PREFIXES = ("m2a_", "sk-", "sk_")
+_WEAK_API_KEYS = frozenset({
+    "m2a_your_secret_admin_key_here",
+    "your_secret_admin_key_here",
+    "your-api-key",
+    "your_api_key",
+    "changeme",
+    "change_me",
+    "replace_me",
+    "placeholder",
+    "default",
+    "admin",
+    "administrator",
+    "root",
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "apikey",
+    "api_key",
+    "muse2api",
+    "123456",
+    "12345678",
+    "123456789",
+    "1234567890",
+    "qwerty",
+    "qwertyuiop",
+    "test",
+    "test-only",
+    "test-secret",
+    "fixture-only",
+})
+_WEAK_API_KEY_SUBSTRINGS = (
+    "your_secret",
+    "your-secret",
+    "changeme",
+    "change_me",
+    "replace_me",
+    "placeholder",
+    "example_key",
+    "example-key",
+)
+_KEY_GEN_HINT = '请配置强随机 MUSE2API_KEY（例如执行: python3 -c "import secrets; print(\'m2a_\' + secrets.token_hex(24))"）'
+
+
+def _strip_key_prefix(key: str) -> str:
+    lower = key.lower()
+    for prefix in _COMMON_KEY_PREFIXES:
+        if lower.startswith(prefix):
+            return key[len(prefix):]
+    return key
+
+
+def _is_sequential_text(text: str) -> bool:
+    if len(text) < 4:
+        return False
+    lower = text.lower()
+    diffs = [ord(lower[i + 1]) - ord(lower[i]) for i in range(len(lower) - 1)]
+    if not diffs:
+        return False
+    step_one = sum(1 for d in diffs if d in (-1, 1))
+    return step_one / len(diffs) >= 0.75
+
+
+def validate_api_key(api_key: str | None) -> str:
+    """校验 MUSE2API_KEY 是否已配置且满足基本强度要求；不满足则抛出 ValueError。"""
+    raw = (api_key or "").strip()
+    if not raw:
+        raise ValueError(f"MUSE2API_KEY 未配置或为空，拒绝启动。{_KEY_GEN_HINT}")
+    if any(ch.isspace() for ch in raw):
+        raise ValueError(f"MUSE2API_KEY 不能包含空白字符，拒绝启动。{_KEY_GEN_HINT}")
+
+    lower = raw.lower()
+    body = _strip_key_prefix(raw)
+    body_lower = body.lower()
+
+    if lower in _WEAK_API_KEYS or body_lower in _WEAK_API_KEYS:
+        raise ValueError(f"MUSE2API_KEY 使用了示例占位符或常见弱密钥，拒绝启动。{_KEY_GEN_HINT}")
+    if any(sub in lower for sub in _WEAK_API_KEY_SUBSTRINGS):
+        raise ValueError(f"MUSE2API_KEY 包含占位符或示例关键词，拒绝启动。{_KEY_GEN_HINT}")
+    if len(body) < _MIN_API_KEY_BODY_LEN:
+        raise ValueError(
+            f"MUSE2API_KEY 过于简单（去除前缀后长度 {len(body)} < {_MIN_API_KEY_BODY_LEN}），拒绝启动。{_KEY_GEN_HINT}"
+        )
+    if len(set(body_lower)) < _MIN_API_KEY_UNIQUE_CHARS:
+        raise ValueError(
+            f"MUSE2API_KEY 过于简单（字符复杂度过低，不同字符数 < {_MIN_API_KEY_UNIQUE_CHARS}），拒绝启动。{_KEY_GEN_HINT}"
+        )
+    if _is_sequential_text(body):
+        raise ValueError(f"MUSE2API_KEY 过于简单（包含明显连续字符序列），拒绝启动。{_KEY_GEN_HINT}")
+    return raw
+
+
 CFG = Config()

@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>muse2api · 账号池控制台</title>
 <style>
   :root{
@@ -18,13 +18,20 @@
   *::-webkit-scrollbar-track{background:transparent}
   *::-webkit-scrollbar-thumb{background:var(--line2);border-radius:999px;border:2px solid transparent;background-clip:content-box}
   *::-webkit-scrollbar-thumb:hover{background:#3b4d71;background-clip:content-box}
+  html{
+    -webkit-text-size-adjust:100%;
+    overflow-x:clip;
+  }
   body{
     margin:0;
     background:radial-gradient(1200px 620px at 14% -10%,rgba(29,51,102,.72) 0%,var(--bg) 56%) no-repeat,var(--bg);
     color:var(--text);
     font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI","Microsoft YaHei",system-ui,sans-serif;
     -webkit-font-smoothing:antialiased;
+    -webkit-tap-highlight-color:transparent;
     min-height:100vh;
+    min-height:100dvh;
+    overflow-x:clip;
   }
   a{color:var(--accent);text-decoration:none;transition:color .15s}
   a:hover{color:#7cb0ff}
@@ -568,7 +575,7 @@
   .updpill-alert{border-color:rgba(251,191,36,.8)!important;background:rgba(251,191,36,.15)!important;color:var(--warn)!important;animation:pulse 1.6s infinite}
   footer a:hover{text-decoration:underline;text-underline-offset:3px}
 
-  /* ---------- 移动端 / 窄屏适配 ---------- */
+  /* ---------- 移动端 / 窄屏 / H5 自适应 ---------- */
   @media (max-width:1480px){
     aside.sidebar{flex:0 0 184px;width:184px;padding:14px 10px 20px}
     th,td{padding:9px 7px}
@@ -597,30 +604,134 @@
   @media (max-width:960px){
     .app-shell{flex-direction:column;min-height:auto}
     aside.sidebar{
-      position:static;width:100%;height:auto;flex:none;
+      position:sticky;top:var(--header-h,58px);z-index:19;
+      width:100%;height:auto;flex:none;overflow-y:visible;
       border-right:0;border-bottom:1px solid var(--line);
-      padding:8px 12px;background:rgba(12,18,32,.9)
+      padding:8px 12px;background:rgba(12,18,32,.94);
+      backdrop-filter:blur(12px)
     }
     .nav-group{display:none}
     nav.tabs{flex-direction:row;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;gap:6px}
     nav.tabs::-webkit-scrollbar{display:none}
-    nav.tabs button{width:auto;flex:0 0 auto;padding:8px 12px;font-size:13px}
+    nav.tabs button{width:auto;flex:0 0 auto;padding:8px 12px;font-size:13px;min-height:36px}
+    .tblwrap{-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
   }
   @media (max-width:768px){
-    .hwrap{gap:10px;padding:10px 12px}
-    .pills{margin-left:0;width:100%}
-    .keybox{flex:1 1 200px}
-    main{padding:12px}
-    .card{padding:12px}
-    .banner{padding:12px}
+    /* 顶栏在移动端取消吸顶，释放首屏与滚动可视高度，由导航条吸顶 */
+    body>header{position:static;box-shadow:none}
+    aside.sidebar{top:0;padding:8px max(12px,env(safe-area-inset-left)) 8px max(12px,env(safe-area-inset-right))}
+    .hwrap{gap:8px;padding:10px max(12px,env(safe-area-inset-left)) 10px max(12px,env(safe-area-inset-right))}
+    .logo{width:100%;gap:8px;font-size:16px}
+    .logo small{display:none}
+    .logo #repoHomeLink{margin-left:auto!important;padding:4px 9px;font-size:11.5px}
+    .logo #btnRepoTop{padding:4px 9px;font-size:11.5px}
+    .pills{margin-left:0;width:100%;gap:6px}
+    .pill{font-size:11.5px;padding:4px 9px}
+    .live{font-size:11px}
+    .keybox{flex:1 1 100%;order:10;padding:4px 5px 4px 10px}
+    .keybox input{width:auto;flex:1 1 auto;font-size:16px}
+    .langsel{margin-left:auto;padding:4px 10px;font-size:11.5px}
+
+    /* 防止 iOS Safari 聚焦输入框自动放大 */
+    input[type=text],input[type=number],input[type=password],textarea,select{font-size:16px}
+    .search-box input,.filter-sel,.pager-size{font-size:14px}
+
+    main{padding:12px max(12px,env(safe-area-inset-left)) 16px max(12px,env(safe-area-inset-right))}
+    .app-content footer{padding:14px 12px calc(20px + env(safe-area-inset-bottom))!important}
+
+    .page-head{gap:10px;margin:0 0 14px}
+    .page-head-ic{flex:0 0 36px;width:36px;height:36px;border-radius:9px}
+    .page-head-ic svg{width:18px;height:18px}
+    .page-head h1{font-size:18px}
+    .page-sub{font-size:12px}
+
+    .card{padding:14px 12px;margin-bottom:12px}
+    .card-bar{gap:8px}
+    .card-bar-left,.card-bar-right{flex-wrap:wrap}
+    .banner,.notice-card,.warnbar{padding:12px;gap:10px;font-size:12.5px}
     .banner>div{min-width:0!important}
+
     .copyline{flex-wrap:wrap}
-    .copyline input{min-width:0}
-    .stat{padding:12px 14px}
-    .stat .v{font-size:21px}
+    .copyline input{min-width:0;flex:1 1 180px}
+    .stat{padding:11px 12px;gap:10px}
+    .stat-ic{flex:0 0 34px;width:34px;height:34px;border-radius:9px}
+    .stat-ic svg{width:17px;height:17px}
+    .stat .v{font-size:20px}
     .row>div{min-width:min(170px,100%)}
-    #toasts{left:12px;right:12px;bottom:12px;align-items:stretch}
+
+    .subtabs-bar{padding:10px 12px;gap:8px}
+    .subtabs{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;width:100%}
+    .subtabs::-webkit-scrollbar{display:none}
+    .subtab{flex:0 0 auto;padding:7px 11px;font-size:12.5px}
+    .copt-panel{padding:14px 12px}
+
+    pre.code{font-size:11.5px;padding:34px 12px 12px}
+    pre.code .cp{top:6px;right:6px}
+
+    #toasts{left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));align-items:stretch}
     .toast{max-width:none}
+  }
+  @media (max-width:640px){
+    /* 统计卡片：2 列紧凑排布，奇数最后一项跨两列 */
+    .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
+    .stats>.stat:last-child:nth-child(odd){grid-column:1 / -1}
+
+    /* 筛选栏自适应铺满 */
+    .filter-bar{gap:8px}
+    .search-box{flex:1 1 100%;max-width:none;min-width:0}
+    .filter-sel{flex:1 1 calc(50% - 4px);min-width:0}
+    .date-range{width:100%;justify-content:space-between;padding:0 6px}
+    .date-range input[type=date]{flex:1 1 0;min-width:0;font-size:13px}
+
+    /* 接口测试与表单行全宽堆叠 */
+    .row{gap:10px}
+    .row>div{flex:1 1 100%!important;max-width:none!important;min-width:0!important}
+    .add-acc-actions{width:100%}
+    .add-acc-actions button,.tab#tab-play .primary-lg,#generationQueueSave{width:100%}
+
+    /* 媒体库双列展示 */
+    .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+    .tile .thumb{height:120px}
+    .tile .meta{padding:8px 9px}
+    .tile .meta .ac{gap:5px;margin-top:7px}
+    .tile-ic-btn{width:30px;height:30px}
+
+    /* 表格紧凑显示，保留横向滚动 */
+    th,td{padding:8px 7px;font-size:12px}
+    .ellip{max-width:160px}
+
+    /* 分页栏适配 */
+    .pager-bar{justify-content:center;gap:10px}
+    .pager-info{width:100%;text-align:center}
+    .pager-ctrl{width:100%;justify-content:center}
+    .pager-btns{flex-wrap:wrap;justify-content:center}
+    .pg-btn{min-width:34px;height:34px}
+
+    /* Cookie 获取步骤图解 */
+    .step-split{grid-template-columns:26px minmax(0,1fr);gap:10px 12px}
+    .step-split>.step-visual{grid-column:1 / -1;max-width:none;width:100%}
+    .viz-unzip{flex-wrap:wrap;gap:10px}
+    .viz-ext-btns{flex-wrap:wrap}
+
+    /* 弹窗移动端全宽优化 */
+    dialog.media-dialog,dialog.proxy-dialog{
+      width:calc(100% - 20px);
+      max-height:calc(100dvh - 20px);
+      padding:16px
+    }
+    .media-dialog header{gap:10px;margin-bottom:10px}
+    .media-dialog h2{font-size:14px}
+    .proxy-dialog .proxy-actions{justify-content:stretch}
+    .proxy-dialog .proxy-actions button{flex:1 1 calc(50% - 4px)}
+  }
+  @media (max-width:420px){
+    .logo #repoHomeLink b{display:none}
+    .grid{gap:8px}
+    .tile .thumb{height:104px}
+    .stat{padding:9px 10px;gap:8px}
+    .stat-ic{flex:0 0 30px;width:30px;height:30px}
+    .stat .k{font-size:11px}
+    .stat .v{font-size:18px}
   }
   @media (prefers-reduced-motion:reduce){
     *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
@@ -839,7 +950,9 @@
           </h3>
           <span class="badge ok" id="keepaliveBadge" style="font-size:11px">● 自动保活轮转中 (30m)</span>
         </div>
-        <div class="card-bar-right">
+        <div class="card-bar-right" style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="secondary" id="btnEnableAll" onclick="toggleAllAccounts(true)" style="font-size:12px;padding:6px 14px">一键全部启用</button>
+          <button class="danger" id="btnDisableAll" onclick="toggleAllAccounts(false)" style="font-size:12px;padding:6px 14px">一键全部禁用</button>
           <button class="secondary" id="btnKeepaliveAll" onclick="keepaliveAll()" style="font-size:12px;padding:6px 14px">⚡ 一键保活所有账号</button>
         </div>
       </div>
@@ -2803,6 +2916,27 @@ async function keepaliveAll(){
   }catch(e){ toast('保活执行失败：' + e.message, 'bad'); }
   finally{
     if (btn) { btn.disabled = false; btn.innerText = '⚡ 一键保活所有账号'; }
+  }
+}
+
+async function toggleAllAccounts(enabled){
+  const action = enabled ? '启用' : '禁用';
+  const msg = enabled
+    ? '确定一键启用全部账号？'
+    : '确定一键禁用全部账号？禁用后将暂停所有账号的对外调度。';
+  if (!confirm(msg)) return;
+  const btn = $(enabled ? 'btnEnableAll' : 'btnDisableAll');
+  if (btn) btn.disabled = true;
+  try{
+    const r = await api('/admin/accounts/batch-enabled', {
+      method: 'POST',
+      body: JSON.stringify({enabled}),
+    });
+    toast(`已${action}全部账号（变更 ${r.changed || 0} / ${r.total || 0} 个）`, 'ok');
+    loadPool();
+  }catch(e){ toast(`批量${action}失败：` + e.message, 'bad'); }
+  finally{
+    if (btn) btn.disabled = false;
   }
 }
 

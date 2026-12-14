@@ -265,6 +265,7 @@ async def check(source, home):
         assert full.status_code == 429
         print("bounded_queue=PASS")
         pending = module.store.create_task("image", "interrupted fixture")
+        module.CFG.api_key = "m2a_7f3c9a1e5b2d8406f1a9c3e7b5d28406"
         await module._startup()
         assert module.store.get_task(pending["id"])["status"] == "failed"
         print("restart_marks_interrupted_tasks_failed=PASS")

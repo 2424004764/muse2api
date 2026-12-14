@@ -11,13 +11,20 @@
   *::-webkit-scrollbar-track{background:transparent}
   *::-webkit-scrollbar-thumb{background:var(--line2);border-radius:999px;border:2px solid transparent;background-clip:content-box}
   *::-webkit-scrollbar-thumb:hover{background:#3b4d71;background-clip:content-box}
+  html{
+    -webkit-text-size-adjust:100%;
+    overflow-x:clip;
+  }
   body{
     margin:0;
     background:radial-gradient(1200px 620px at 14% -10%,rgba(29,51,102,.72) 0%,var(--bg) 56%) no-repeat,var(--bg);
     color:var(--text);
     font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI","Microsoft YaHei",system-ui,sans-serif;
     -webkit-font-smoothing:antialiased;
+    -webkit-tap-highlight-color:transparent;
     min-height:100vh;
+    min-height:100dvh;
+    overflow-x:clip;
   }
   a{color:var(--accent);text-decoration:none;transition:color .15s}
   a:hover{color:#7cb0ff}

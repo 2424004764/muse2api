@@ -342,6 +342,27 @@ async function keepaliveAll(){
   }
 }
 
+async function toggleAllAccounts(enabled){
+  const action = enabled ? '启用' : '禁用';
+  const msg = enabled
+    ? '确定一键启用全部账号？'
+    : '确定一键禁用全部账号？禁用后将暂停所有账号的对外调度。';
+  if (!confirm(msg)) return;
+  const btn = $(enabled ? 'btnEnableAll' : 'btnDisableAll');
+  if (btn) btn.disabled = true;
+  try{
+    const r = await api('/admin/accounts/batch-enabled', {
+      method: 'POST',
+      body: JSON.stringify({enabled}),
+    });
+    toast(`已${action}全部账号（变更 ${r.changed || 0} / ${r.total || 0} 个）`, 'ok');
+    loadPool();
+  }catch(e){ toast(`批量${action}失败：` + e.message, 'bad'); }
+  finally{
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function toggleAcc(id, enabled){
   try{
     await api(`/admin/accounts/${id}`, {method:'PATCH', body: JSON.stringify({enabled})});
