@@ -87,6 +87,16 @@ async function loadPool(){
     $('sBad').textContent   = st.error ?? 0;
     $('sDis').textContent   = st.disabled ?? 0;
     $('poolCount').textContent = accounts.length;
+    for (const selId of ['imgAccount', 'vidAccount']) {
+      const sel = $(selId);
+      if (!sel) continue;
+      const prev = sel.value;
+      sel.innerHTML = '<option value="">自动轮转</option>' + accounts.map(a => {
+        const tag = !a.enabled ? ' [已禁用]' : (a.ok === false ? ' [异常]' : '');
+        return `<option value="${esc(a.id)}">${esc(a.label)} (${esc(a.id)})${tag}</option>`;
+      }).join('');
+      if (prev && accounts.some(a => a.id === prev)) sel.value = prev;
+    }
     $('pAcc').className = 'pill ' + (accounts.length ? 'on' : 'off');
     $('pAcc').innerHTML = `<span class="led"></span>账号 <b>${accounts.length}</b>`;
 

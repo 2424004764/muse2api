@@ -8,8 +8,11 @@ async function runImage(){
   box.innerHTML = '<span class="spin"></span>正在提交图片任务，生成期间会持续查询状态…';
   const t0 = Date.now();
   try{
+    const imgAcc = ($('imgAccount')?.value || '').trim();
+    const imgBody = {prompt, size: $('imgSize').value, timeout:600};
+    if (imgAcc) imgBody.account_id = imgAcc;
     let r = await api('/v1/images/tasks', {method:'POST',
-      body: JSON.stringify({prompt, size: $('imgSize').value, timeout:600})});
+      body: JSON.stringify(imgBody)});
     const taskId = r.id;
     const deadline = Date.now() + 15 * 60 * 1000;
     let failures = 0;
@@ -45,8 +48,10 @@ async function runVideo(){
   box.innerHTML = '<span class="spin"></span>正在创建视频任务…';
   const t0 = Date.now();
   try{
-    const t = await api('/v1/videos', {method:'POST', body: JSON.stringify({
-      prompt, duration: parseInt($('vidDur').value) || 5, size: $('vidSize').value})});
+    const vidAcc = ($('vidAccount')?.value || '').trim();
+    const vidBody = {prompt, duration: parseInt($('vidDur').value) || 5, size: $('vidSize').value};
+    if (vidAcc) vidBody.account_id = vidAcc;
+    const t = await api('/v1/videos', {method:'POST', body: JSON.stringify(vidBody)});
     const tick = async () => {
       const s = await api('/v1/videos/' + t.id);
       const el = ((Date.now()-t0)/1000).toFixed(0);
