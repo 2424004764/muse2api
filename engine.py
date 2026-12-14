@@ -1374,19 +1374,16 @@ class MuseEngine:
         "  if(el.closest('form, [class*=chat-user-bubble], [class*=\"group/msg\"]')) return;"
         "  var v = el.querySelector('video') || (el.tagName === 'VIDEO' ? el : null);"
         "  var img = el.querySelector('img') || (el.tagName === 'IMG' ? el : null);"
-        "  var isWrapper = el.getAttribute('data-hatch-video-wrapper') === 'true';"
-        "  var isVid = (tid || '').includes('video') || !!v || isWrapper;"
+        "  var isVid = (tid || '').includes('video') || !!v;"
         "  var primary = isVid ? (v || img) : (img || v);"
         "  var src = primary ? (primary.currentSrc || primary.src || '') : '';"
-        "  var wrap = el.querySelector('[data-hatch-video-wrapper]');"
+        "  var wrap = el.querySelector('[data-hatch-video-wrapper]') || (el.hasAttribute('data-hatch-video-wrapper') ? el : null);"
         "  if(src && !seen.has(src)){"
         "    seen.add(src);"
         "    list.push({"
         "      tid: tid || el.getAttribute('data-testid') || (isVid ? 'video' : 'image'),"
-        "      hasVideo: !!v || isWrapper,"
+        "      hasVideo: !!v,"
         "      hasImg: !!img,"
-        "      isVideoWrapper: isWrapper,"
-        "      mediaId: el.getAttribute('data-hatch-thread-media') || '',"
         "      src: src,"
         "      vSrc: v ? (v.currentSrc || v.src || '') : '',"
         "      iSrc: img ? (img.currentSrc || img.src || '') : '',"
@@ -1398,7 +1395,6 @@ class MuseEngine:
         "    });"
         "  }"
         "}"
-        "document.querySelectorAll('[data-hatch-video-wrapper=\"true\"]').forEach(function(a){ addEl(a, 'video-wrapper'); });"
         "document.querySelectorAll('[data-testid^=\"hatch-chat-attachment-presentation-\"]').forEach(function(a){ addEl(a, a.getAttribute('data-testid')); });"
         "document.querySelectorAll('div[class*=\"hatch-agent-bubble-bg\"] img, div[class*=\"hatch-agent-bubble-bg\"] video').forEach(function(m){"
         "  var s = m.currentSrc || m.src || '';"
@@ -1642,11 +1638,9 @@ class MuseEngine:
                 v_src = att.get("vSrc") or ""
                 w = att.get("w", 0) or 0
                 h = att.get("h", 0) or 0
-                # 视频任务禁止用封面 src 冒充成品；无 vSrc 时仅接受懒加载视频卡片或显式视频后缀的 src
+                # 视频任务禁止用封面 src 冒充成品；无 vSrc 时仅接受显式视频后缀的 src，懒加载卡片走下方 viewer 提取
                 if expect == "video":
-                    check_src = v_src if v_src else (
-                        src if (att.get("isVideoWrapper") or src.endswith((".mp4", ".webm", ".mov"))) else ""
-                    )
+                    check_src = v_src if v_src else (src if src.endswith((".mp4", ".webm", ".mov")) else "")
                 else:
                     check_src = src
                 if check_src and check_src not in baseline_sources:
