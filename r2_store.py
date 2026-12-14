@@ -5,6 +5,7 @@ import mimetypes
 import os
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 
 try:
@@ -72,7 +73,8 @@ class R2Store:
     def upload_media(self, local_path: Path, name: str) -> str | None:
         if not self.enabled or not local_path.is_file():
             return None
-        key = f"{self.prefix}/{name}" if self.prefix else name
+        date_prefix = datetime.now().strftime("%Y-%m-%d")
+        key = f"{self.prefix}/{date_prefix}/{name}" if self.prefix else f"{date_prefix}/{name}"
         ctype, _ = mimetypes.guess_type(name)
         extra = {"ContentType": ctype} if ctype else {}
         t0 = time.perf_counter()
