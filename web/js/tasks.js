@@ -90,11 +90,11 @@ function renderTasks(){
   }
 
   if (!allTasks.length){
-    $('taskBody').innerHTML = '<tr><td colspan="8" class="empty">暂无任务记录</td></tr>';
+    $('taskBody').innerHTML = '<tr><td colspan="9" class="empty">暂无任务记录</td></tr>';
     return;
   }
   if (!slice.length){
-    $('taskBody').innerHTML = '<tr><td colspan="8" class="empty">没有符合筛选条件的任务</td></tr>';
+    $('taskBody').innerHTML = '<tr><td colspan="9" class="empty">没有符合筛选条件的任务</td></tr>';
     return;
   }
 
@@ -113,6 +113,9 @@ function renderTasks(){
     const kindBadge = item.kind === 'video'
       ? '<span class="badge info">视频</span>'
       : '<span class="badge purple">图片</span>';
+    const endTs = (norm === 'succeeded' || norm === 'failed')
+      ? (item.finished_at || item.completed_at || item.updated_at || (item.created_at && item.total_elapsed != null ? Math.round(item.created_at + item.total_elapsed) : null))
+      : null;
     return `<tr>
       <td class="mono"><b style="color:var(--text)">${esc(item.id)}</b>${item.account ? `<br><small>${esc(accountText)} · #${item.attempt || 1}</small>` : ''}</td>
       <td>${kindBadge}</td>
@@ -120,6 +123,7 @@ function renderTasks(){
       <td><span class="badge ${cls}">${esc(item.status)}</span></td>
       <td class="mono">${taskDuration(item)}</td>
       <td class="mono">${fmtTime(item.created_at)}</td>
+      <td class="mono">${endTs ? fmtTime(endTs) : '—'}</td>
       <td>${out}</td>
       <td><button class="danger mini icon-btn" onclick="delTask('${item.id}')" title="删除" aria-label="删除"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button></td>
     </tr>`;
@@ -152,7 +156,7 @@ async function loadTasks(){
     updateTaskStats(allTasks);
     renderTasks();
   }catch(e){
-    $('taskBody').innerHTML = `<tr><td colspan="8" class="empty">加载失败：${esc(e.message)}</td></tr>`;
+    $('taskBody').innerHTML = `<tr><td colspan="9" class="empty">加载失败：${esc(e.message)}</td></tr>`;
   }
 }
 async function delTask(id){
