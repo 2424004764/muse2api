@@ -360,6 +360,17 @@
 
   /* ---------- 表格 ---------- */
   .tblwrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);background:rgba(8,12,21,.35)}
+  .pool-card-bar{
+    position:sticky;top:var(--header-h,58px);z-index:10;
+    background:rgba(15,23,42,.96);backdrop-filter:blur(10px);
+    margin:-18px -20px 12px;padding:14px 20px 12px;
+    border-bottom:1px solid var(--line);border-radius:var(--radius) var(--radius) 0 0
+  }
+  .pool-tblwrap{max-height:calc(100vh - 210px);overflow:auto}
+  .pool-tblwrap thead th{
+    position:sticky;top:0;z-index:4;background:#0d1322;
+    box-shadow:inset 0 -1px 0 var(--line2)
+  }
   table{width:100%;border-collapse:collapse;font-size:13px}
   th{
     background:rgba(13,19,34,.94);color:var(--muted);font-weight:600;font-size:12px;letter-spacing:.2px;
@@ -944,12 +955,13 @@
     </div>
 
     <div class="card">
-      <div class="card-bar">
+      <div class="card-bar pool-card-bar">
         <div class="card-bar-left">
           <h3 style="margin:0">
             <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
             账号列表 <span class="tag" id="poolCount">0</span>
           </h3>
+          <span class="badge info" id="poolSelectedBadge" style="display:none;font-size:11px"></span>
           <span class="badge ok" id="keepaliveBadge" style="font-size:11px">● 自动保活轮转中 (30m)</span>
         </div>
         <div class="card-bar-right" style="display:flex;gap:8px;flex-wrap:wrap">
@@ -960,7 +972,7 @@
         </div>
       </div>
       <div class="hint" data-i18n="keepalive-hint">系统已开启<b>后台每 15 分钟双层静默保活（48h VM 续租 + One-Tap 30d/90d 自动免密续签）</b>与<b>多账号公平轮转（LRU）</b>；「测试」会真实打开 muse.ai 验证会话。</div>
-      <div class="tblwrap"><table>
+      <div class="tblwrap pool-tblwrap"><table>
         <thead><tr>
           <th style="width:36px;text-align:center"><input type="checkbox" id="poolSelectAll" onchange="toggleSelectAllAccounts(this.checked)" title="全选 / 取消全选"></th>
           <th>标签</th><th>账号 ID</th><th>状态</th><th>有效期</th><th>额度</th><th data-i18n="col-enabled">启用</th><th>Cookie</th>
@@ -2960,6 +2972,19 @@ function syncSelectionUi(){
     btn.disabled = count === 0;
     btn.textContent = count > 0 ? `导出所选 JSON (${count})` : '导出所选 JSON';
   }
+  const selBadge = $('poolSelectedBadge');
+  if (selBadge) {
+    if (count > 0) {
+      selBadge.textContent = `已选 ${count} / ${total}`;
+      selBadge.style.display = '';
+    } else {
+      selBadge.style.display = 'none';
+    }
+  }
+  const btnEn = $('btnEnableAll');
+  if (btnEn) btnEn.textContent = count > 0 ? `启用所选 (${count})` : '一键全部启用';
+  const btnDis = $('btnDisableAll');
+  if (btnDis) btnDis.textContent = count > 0 ? `禁用所选 (${count})` : '一键全部禁用';
 }
 
 function toggleSelectAccount(id, checked){
@@ -3029,19 +3054,27 @@ async function importAccountsJsonFile(input){
 }
 
 async function toggleAllAccounts(enabled){
+  const ids = [...selectedAccountIds];
+  const hasSel = ids.length > 0;
   const action = enabled ? '启用' : '禁用';
-  const msg = enabled
-    ? '确定一键启用全部账号？'
-    : '确定一键禁用全部账号？禁用后将暂停所有账号的对外调度。';
+  const msg = hasSel
+    ? (enabled
+        ? `确定启用已勾选的 ${ids.length} 个账号？`
+        : `确定禁用已勾选的 ${ids.length} 个账号？禁用后将暂停这些账号的对外调度。`)
+    : (enabled
+        ? '确定一键启用全部账号？'
+        : '确定一键禁用全部账号？禁用后将暂停所有账号的对外调度。');
   if (!confirm(msg)) return;
   const btn = $(enabled ? 'btnEnableAll' : 'btnDisableAll');
   if (btn) btn.disabled = true;
   try{
+    const payload = hasSel ? {enabled, ids} : {enabled};
     const r = await api('/admin/accounts/batch-enabled', {
       method: 'POST',
-      body: JSON.stringify({enabled}),
+      body: JSON.stringify(payload),
     });
-    toast(`已${action}全部账号（变更 ${r.changed || 0} / ${r.total || 0} 个）`, 'ok');
+    const scope = hasSel ? '所选账号' : '全部账号';
+    toast(`已${action}${scope}（变更 ${r.changed || 0} / ${r.total || 0} 个）`, 'ok');
     loadPool();
   }catch(e){ toast(`批量${action}失败：` + e.message, 'bad'); }
   finally{

@@ -229,16 +229,21 @@ class Store:
             _write(self.cfg.accounts_file, self.accounts)
             return len(self.accounts) != n
 
-    def set_all_accounts_enabled(self, enabled: bool) -> dict:
+    def set_all_accounts_enabled(self, enabled: bool, ids: list[str] | None = None) -> dict:
         with _LOCK:
+            id_set = set(ids) if ids is not None else None
+            total = 0
             changed = 0
             for a in self.accounts:
+                if id_set is not None and a["id"] not in id_set:
+                    continue
+                total += 1
                 if bool(a.get("enabled", True)) != enabled:
                     a["enabled"] = enabled
                     changed += 1
             if changed:
                 _write(self.cfg.accounts_file, self.accounts)
-            return {"total": len(self.accounts), "changed": changed, "enabled": enabled}
+            return {"total": total, "changed": changed, "enabled": enabled}
 
     def export_accounts(self, ids: list[str] | None = None) -> list[dict]:
         with _LOCK:

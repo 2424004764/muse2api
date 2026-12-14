@@ -719,6 +719,7 @@ class AccountPatch(BaseModel):
 
 class AccountBatchEnabled(BaseModel):
     enabled: bool
+    ids: list[str] | None = None
 
 
 class AccountExportRequest(BaseModel):
@@ -2528,7 +2529,7 @@ def _proxy_test_identity(proxy: dict, cookies: dict | None) -> str:
 @app.post("/admin/accounts/batch-enabled")
 def batch_set_accounts_enabled(req: AccountBatchEnabled, _=Depends(auth)):
     with ACCOUNT_POOL.cond:
-        result = store.set_all_accounts_enabled(req.enabled)
+        result = store.set_all_accounts_enabled(req.enabled, ids=req.ids)
         ACCOUNT_POOL.cond.notify_all()
         return result
 

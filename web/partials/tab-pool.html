@@ -79,12 +79,13 @@
     </div>
 
     <div class="card">
-      <div class="card-bar">
+      <div class="card-bar pool-card-bar">
         <div class="card-bar-left">
           <h3 style="margin:0">
             <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
             账号列表 <span class="tag" id="poolCount">0</span>
           </h3>
+          <span class="badge info" id="poolSelectedBadge" style="display:none;font-size:11px"></span>
           <span class="badge ok" id="keepaliveBadge" style="font-size:11px">● 自动保活轮转中 (30m)</span>
         </div>
         <div class="card-bar-right" style="display:flex;gap:8px;flex-wrap:wrap">
@@ -95,7 +96,7 @@
         </div>
       </div>
       <div class="hint" data-i18n="keepalive-hint">系统已开启<b>后台每 15 分钟双层静默保活（48h VM 续租 + One-Tap 30d/90d 自动免密续签）</b>与<b>多账号公平轮转（LRU）</b>；「测试」会真实打开 muse.ai 验证会话。</div>
-      <div class="tblwrap"><table>
+      <div class="tblwrap pool-tblwrap"><table>
         <thead><tr>
           <th style="width:36px;text-align:center"><input type="checkbox" id="poolSelectAll" onchange="toggleSelectAllAccounts(this.checked)" title="全选 / 取消全选"></th>
           <th>标签</th><th>账号 ID</th><th>状态</th><th>有效期</th><th>额度</th><th data-i18n="col-enabled">启用</th><th>Cookie</th>

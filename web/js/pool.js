@@ -373,6 +373,19 @@ function syncSelectionUi(){
     btn.disabled = count === 0;
     btn.textContent = count > 0 ? `导出所选 JSON (${count})` : '导出所选 JSON';
   }
+  const selBadge = $('poolSelectedBadge');
+  if (selBadge) {
+    if (count > 0) {
+      selBadge.textContent = `已选 ${count} / ${total}`;
+      selBadge.style.display = '';
+    } else {
+      selBadge.style.display = 'none';
+    }
+  }
+  const btnEn = $('btnEnableAll');
+  if (btnEn) btnEn.textContent = count > 0 ? `启用所选 (${count})` : '一键全部启用';
+  const btnDis = $('btnDisableAll');
+  if (btnDis) btnDis.textContent = count > 0 ? `禁用所选 (${count})` : '一键全部禁用';
 }
 
 function toggleSelectAccount(id, checked){
@@ -442,19 +455,27 @@ async function importAccountsJsonFile(input){
 }
 
 async function toggleAllAccounts(enabled){
+  const ids = [...selectedAccountIds];
+  const hasSel = ids.length > 0;
   const action = enabled ? '启用' : '禁用';
-  const msg = enabled
-    ? '确定一键启用全部账号？'
-    : '确定一键禁用全部账号？禁用后将暂停所有账号的对外调度。';
+  const msg = hasSel
+    ? (enabled
+        ? `确定启用已勾选的 ${ids.length} 个账号？`
+        : `确定禁用已勾选的 ${ids.length} 个账号？禁用后将暂停这些账号的对外调度。`)
+    : (enabled
+        ? '确定一键启用全部账号？'
+        : '确定一键禁用全部账号？禁用后将暂停所有账号的对外调度。');
   if (!confirm(msg)) return;
   const btn = $(enabled ? 'btnEnableAll' : 'btnDisableAll');
   if (btn) btn.disabled = true;
   try{
+    const payload = hasSel ? {enabled, ids} : {enabled};
     const r = await api('/admin/accounts/batch-enabled', {
       method: 'POST',
-      body: JSON.stringify({enabled}),
+      body: JSON.stringify(payload),
     });
-    toast(`已${action}全部账号（变更 ${r.changed || 0} / ${r.total || 0} 个）`, 'ok');
+    const scope = hasSel ? '所选账号' : '全部账号';
+    toast(`已${action}${scope}（变更 ${r.changed || 0} / ${r.total || 0} 个）`, 'ok');
     loadPool();
   }catch(e){ toast(`批量${action}失败：` + e.message, 'bad'); }
   finally{
