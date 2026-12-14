@@ -8,8 +8,8 @@
           <input type="text" id="imgPrompt" value="一只戴宇航头盔的柴犬，赛博朋克风格，霓虹灯背景"></div>
         <div style="max-width:140px"><label>比例</label>
           <select id="imgSize"><option>1:1</option><option>16:9</option><option>9:16</option><option>4:3</option><option>3:4</option></select></div>
-        <div style="max-width:220px"><label>指定账号</label>
-          <select id="imgAccount"><option value="">自动轮转</option></select></div>
+        <div style="max-width:240px"><label>指定账号</label>
+          <input type="text" id="imgAccount" list="playAccountList" autocomplete="off" placeholder="自动轮转（可输入搜索）"></div>
       </div>
       <div style="margin-top:12px"><button class="primary-lg" id="imgBtn" onclick="runImage()">开始生成图片</button></div>
       <div class="result" id="imgRes"></div>
@@ -25,9 +25,10 @@
           <input type="number" id="vidDur" value="5" min="1" max="30"></div>
         <div style="max-width:140px"><label>比例</label>
           <select id="vidSize"><option>16:9</option><option>9:16</option><option>1:1</option></select></div>
-        <div style="max-width:220px"><label>指定账号</label>
-          <select id="vidAccount"><option value="">自动轮转</option></select></div>
+        <div style="max-width:240px"><label>指定账号</label>
+          <input type="text" id="vidAccount" list="playAccountList" autocomplete="off" placeholder="自动轮转（可输入搜索）"></div>
       </div>
+      <datalist id="playAccountList"></datalist>
       <div style="margin-top:12px"><button class="primary-lg" id="vidBtn" onclick="runVideo()">开始生成视频</button></div>
       <div class="result" id="vidRes"></div>
     </div>

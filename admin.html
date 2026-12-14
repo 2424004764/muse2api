@@ -1390,8 +1390,8 @@
           <input type="text" id="imgPrompt" value="一只戴宇航头盔的柴犬，赛博朋克风格，霓虹灯背景"></div>
         <div style="max-width:140px"><label>比例</label>
           <select id="imgSize"><option>1:1</option><option>16:9</option><option>9:16</option><option>4:3</option><option>3:4</option></select></div>
-        <div style="max-width:220px"><label>指定账号</label>
-          <select id="imgAccount"><option value="">自动轮转</option></select></div>
+        <div style="max-width:240px"><label>指定账号</label>
+          <input type="text" id="imgAccount" list="playAccountList" autocomplete="off" placeholder="自动轮转（可输入搜索）"></div>
       </div>
       <div style="margin-top:12px"><button class="primary-lg" id="imgBtn" onclick="runImage()">开始生成图片</button></div>
       <div class="result" id="imgRes"></div>
@@ -1407,9 +1407,10 @@
           <input type="number" id="vidDur" value="5" min="1" max="30"></div>
         <div style="max-width:140px"><label>比例</label>
           <select id="vidSize"><option>16:9</option><option>9:16</option><option>1:1</option></select></div>
-        <div style="max-width:220px"><label>指定账号</label>
-          <select id="vidAccount"><option value="">自动轮转</option></select></div>
+        <div style="max-width:240px"><label>指定账号</label>
+          <input type="text" id="vidAccount" list="playAccountList" autocomplete="off" placeholder="自动轮转（可输入搜索）"></div>
       </div>
+      <datalist id="playAccountList"></datalist>
       <div style="margin-top:12px"><button class="primary-lg" id="vidBtn" onclick="runVideo()">开始生成视频</button></div>
       <div class="result" id="vidRes"></div>
     </div>
@@ -2673,15 +2674,12 @@ async function loadPool(){
     $('sBad').textContent   = st.error ?? 0;
     $('sDis').textContent   = st.disabled ?? 0;
     $('poolCount').textContent = accounts.length;
-    for (const selId of ['imgAccount', 'vidAccount']) {
-      const sel = $(selId);
-      if (!sel) continue;
-      const prev = sel.value;
-      sel.innerHTML = '<option value="">自动轮转</option>' + accounts.map(a => {
+    const dl = $('playAccountList');
+    if (dl) {
+      dl.innerHTML = accounts.map(a => {
         const tag = !a.enabled ? ' [已禁用]' : (a.ok === false ? ' [异常]' : '');
-        return `<option value="${esc(a.id)}">${esc(a.label)} (${esc(a.id)})${tag}</option>`;
+        return `<option value="${esc(a.label)} (${esc(a.id)})${tag}"></option>`;
       }).join('');
-      if (prev && accounts.some(a => a.id === prev)) sel.value = prev;
     }
     $('pAcc').className = 'pill ' + (accounts.length ? 'on' : 'off');
     $('pAcc').innerHTML = `<span class="led"></span>账号 <b>${accounts.length}</b>`;
@@ -3519,6 +3517,18 @@ async function loadMedia(){
 }
 
 /* ================= 在线测试 ================= */
+function resolvePlayAccountId(inputId){
+  const raw = ($(inputId)?.value || '').trim();
+  if (!raw) return '';
+  const m = raw.match(/\(([a-zA-Z0-9_-]+)\)(?:\s*\[[^\]]+\])?$/);
+  if (m) return m[1];
+  const exact = accounts.find(a => a.id === raw || a.label === raw);
+  if (exact) return exact.id;
+  const fuzzy = accounts.filter(a => (a.label || '').toLowerCase().includes(raw.toLowerCase()) || a.id.includes(raw));
+  if (fuzzy.length === 1) return fuzzy[0].id;
+  throw new Error(fuzzy.length > 1 ? `匹配到多个账号（${fuzzy.length} 个），请从下拉列表选择` : `未找到账号：${raw}`);
+}
+
 async function runImage(){
   const btn = $('imgBtn'), box = $('imgRes');
   const prompt = $('imgPrompt').value.trim();
@@ -3528,7 +3538,7 @@ async function runImage(){
   box.innerHTML = '<span class="spin"></span>正在提交图片任务，生成期间会持续查询状态…';
   const t0 = Date.now();
   try{
-    const imgAcc = ($('imgAccount')?.value || '').trim();
+    const imgAcc = resolvePlayAccountId('imgAccount');
     const imgBody = {prompt, size: $('imgSize').value, timeout:600};
     if (imgAcc) imgBody.account_id = imgAcc;
     let r = await api('/v1/images/tasks', {method:'POST',
@@ -3568,7 +3578,7 @@ async function runVideo(){
   box.innerHTML = '<span class="spin"></span>正在创建视频任务…';
   const t0 = Date.now();
   try{
-    const vidAcc = ($('vidAccount')?.value || '').trim();
+    const vidAcc = resolvePlayAccountId('vidAccount');
     const vidBody = {prompt, duration: parseInt($('vidDur').value) || 5, size: $('vidSize').value};
     if (vidAcc) vidBody.account_id = vidAcc;
     const t = await api('/v1/videos', {method:'POST', body: JSON.stringify(vidBody)});

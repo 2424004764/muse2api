@@ -1,4 +1,16 @@
 /* ================= 在线测试 ================= */
+function resolvePlayAccountId(inputId){
+  const raw = ($(inputId)?.value || '').trim();
+  if (!raw) return '';
+  const m = raw.match(/\(([a-zA-Z0-9_-]+)\)(?:\s*\[[^\]]+\])?$/);
+  if (m) return m[1];
+  const exact = accounts.find(a => a.id === raw || a.label === raw);
+  if (exact) return exact.id;
+  const fuzzy = accounts.filter(a => (a.label || '').toLowerCase().includes(raw.toLowerCase()) || a.id.includes(raw));
+  if (fuzzy.length === 1) return fuzzy[0].id;
+  throw new Error(fuzzy.length > 1 ? `匹配到多个账号（${fuzzy.length} 个），请从下拉列表选择` : `未找到账号：${raw}`);
+}
+
 async function runImage(){
   const btn = $('imgBtn'), box = $('imgRes');
   const prompt = $('imgPrompt').value.trim();
@@ -8,7 +20,7 @@ async function runImage(){
   box.innerHTML = '<span class="spin"></span>正在提交图片任务，生成期间会持续查询状态…';
   const t0 = Date.now();
   try{
-    const imgAcc = ($('imgAccount')?.value || '').trim();
+    const imgAcc = resolvePlayAccountId('imgAccount');
     const imgBody = {prompt, size: $('imgSize').value, timeout:600};
     if (imgAcc) imgBody.account_id = imgAcc;
     let r = await api('/v1/images/tasks', {method:'POST',
@@ -48,7 +60,7 @@ async function runVideo(){
   box.innerHTML = '<span class="spin"></span>正在创建视频任务…';
   const t0 = Date.now();
   try{
-    const vidAcc = ($('vidAccount')?.value || '').trim();
+    const vidAcc = resolvePlayAccountId('vidAccount');
     const vidBody = {prompt, duration: parseInt($('vidDur').value) || 5, size: $('vidSize').value};
     if (vidAcc) vidBody.account_id = vidAcc;
     const t = await api('/v1/videos', {method:'POST', body: JSON.stringify(vidBody)});
