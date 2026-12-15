@@ -244,6 +244,9 @@
     position:sticky;top:0;z-index:4;background:#0d1322;
     box-shadow:inset 0 -1px 0 var(--line2)
   }
+  #poolSelectAll,.pool-row-check{
+    width:18px;height:18px;cursor:pointer;accent-color:var(--accent);vertical-align:middle
+  }
   table{width:100%;border-collapse:collapse;font-size:13px}
   th{
     background:rgba(13,19,34,.94);color:var(--muted);font-weight:600;font-size:12px;letter-spacing:.2px;

@@ -122,6 +122,49 @@ async function saveGenerationQueue() {
   try { await api('/admin/generation-queue',{method:'PUT',body:JSON.stringify({queue_timeout:Number($('generationQueueTimeout').value)})}); generationQueueLoaded=false;await loadStatus();toast('排队设置已保存','ok'); }
   catch(e){toast(e.message,'bad');}finally{button.disabled=false;}
 }
+async function runSelfCheck() {
+  const btn = $('btnSelfCheck');
+  const badge = $('selfCheckBadge');
+  const summary = $('selfCheckSummary');
+  const wrap = $('selfCheckWrap');
+  const body = $('selfCheckBody');
+  if (btn) { btn.disabled = true; btn.textContent = '检测中…'; }
+  if (badge) { badge.className = 'badge info'; badge.textContent = '检测中…'; }
+  try {
+    const r = await api('/admin/self-check', { method: 'POST' });
+    const overallMap = {
+      ok:   ['ok',   '满足要求 · 可生成视频'],
+      warn: ['warn', '部分告警 · 基本可用'],
+      fail: ['bad',  '不满足要求 · 存在阻断'],
+    };
+    const [bCls, bText] = overallMap[r.overall] || ['mute', r.overall || '完成'];
+    if (badge) { badge.className = 'badge ' + bCls; badge.textContent = `${bText} (${r.elapsed_ms ?? 0}ms)`; }
+    if (summary) summary.textContent = r.summary || '';
+    const itemMap = {
+      ok:   ['ok',   '通过'],
+      warn: ['warn', '告警'],
+      fail: ['bad',  '失败'],
+      skip: ['mute', '跳过'],
+    };
+    if (body) {
+      body.innerHTML = (r.checks || []).map(c => {
+        const [cls, label] = itemMap[c.status] || ['mute', c.status];
+        return `<tr>
+          <td><span class="badge ${cls}">${label}</span></td>
+          <td><b>${esc(c.name)}</b></td>
+          <td class="mono" style="color:var(--text);white-space:normal">${esc(c.detail)}</td>
+        </tr>`;
+      }).join('');
+    }
+    if (wrap) wrap.style.display = '';
+    toast(r.ready_for_video ? '服务自检通过' : '服务自检发现阻断项', r.ready_for_video ? 'ok' : 'bad');
+  } catch (e) {
+    if (badge) { badge.className = 'badge bad'; badge.textContent = '检测失败'; }
+    toast('自检请求失败：' + e.message, 'bad');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '重新自检'; }
+  }
+}
 function taskDuration(task) {
   if (task.total_elapsed == null && task.queue_elapsed == null) return task.elapsed ? `${task.elapsed}s` : '—';
   const total = task.total_elapsed ?? Math.max(0, Date.now()/1000 - task.created_at);

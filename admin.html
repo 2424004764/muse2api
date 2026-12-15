@@ -371,6 +371,9 @@
     position:sticky;top:0;z-index:4;background:#0d1322;
     box-shadow:inset 0 -1px 0 var(--line2)
   }
+  #poolSelectAll,.pool-row-check{
+    width:18px;height:18px;cursor:pointer;accent-color:var(--accent);vertical-align:middle
+  }
   table{width:100%;border-collapse:collapse;font-size:13px}
   th{
     background:rgba(13,19,34,.94);color:var(--muted);font-weight:600;font-size:12px;letter-spacing:.2px;
@@ -974,7 +977,7 @@
       <div class="hint" data-i18n="keepalive-hint">系统已开启<b>后台每 15 分钟双层静默保活（48h VM 续租 + One-Tap 30d/90d 自动免密续签）</b>与<b>多账号公平轮转（LRU）</b>；「测试」会真实打开 muse.ai 验证会话。</div>
       <div class="tblwrap pool-tblwrap"><table>
         <thead><tr>
-          <th style="width:36px;text-align:center"><input type="checkbox" id="poolSelectAll" onchange="toggleSelectAllAccounts(this.checked)" title="全选 / 取消全选"></th>
+          <th style="width:44px;text-align:center"><input type="checkbox" id="poolSelectAll" onchange="toggleSelectAllAccounts(this.checked)" title="全选 / 取消全选"></th>
           <th>标签</th><th>账号 ID</th><th>状态</th><th>有效期</th><th>额度</th><th data-i18n="col-enabled">启用</th><th>Cookie</th>
           <th>最后使用</th><th>备注</th><th>操作</th>
         </tr></thead>
@@ -1642,6 +1645,32 @@ t = requests.post(<span class="s">"BASE/v1/videos"</span>, json={<span class="s"
             </div>
           </div>
         </form>
+      </div>
+    </div>
+
+    <div class="card" id="selfCheckPanel" style="margin-top:16px">
+      <div class="card-bar">
+        <div class="card-bar-left">
+          <h3 style="margin:0">
+            <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+            服务自检
+          </h3>
+          <span class="badge mute" id="selfCheckBadge" style="font-size:11px">未检测</span>
+        </div>
+        <div class="card-bar-right">
+          <button class="primary" id="btnSelfCheck" type="button" onclick="runSelfCheck()">开始自检</button>
+        </div>
+      </div>
+      <div class="hint" id="selfCheckSummary">一键检测当前服务器 CPU/内存、磁盘、浏览器内核、FFmpeg、muse.ai 网络连通性、账号池与 R2 状态，判断是否满足生成视频要求。</div>
+      <div class="tblwrap" id="selfCheckWrap" style="display:none">
+        <table>
+          <thead><tr>
+            <th style="width:92px">状态</th>
+            <th style="width:210px">检查项</th>
+            <th>检测结果</th>
+          </tr></thead>
+          <tbody id="selfCheckBody"></tbody>
+        </table>
       </div>
     </div>
   </section>
@@ -3765,6 +3794,49 @@ async function saveGenerationQueue() {
   const button=$('generationQueueSave');button.disabled=true;
   try { await api('/admin/generation-queue',{method:'PUT',body:JSON.stringify({queue_timeout:Number($('generationQueueTimeout').value)})}); generationQueueLoaded=false;await loadStatus();toast('排队设置已保存','ok'); }
   catch(e){toast(e.message,'bad');}finally{button.disabled=false;}
+}
+async function runSelfCheck() {
+  const btn = $('btnSelfCheck');
+  const badge = $('selfCheckBadge');
+  const summary = $('selfCheckSummary');
+  const wrap = $('selfCheckWrap');
+  const body = $('selfCheckBody');
+  if (btn) { btn.disabled = true; btn.textContent = '检测中…'; }
+  if (badge) { badge.className = 'badge info'; badge.textContent = '检测中…'; }
+  try {
+    const r = await api('/admin/self-check', { method: 'POST' });
+    const overallMap = {
+      ok:   ['ok',   '满足要求 · 可生成视频'],
+      warn: ['warn', '部分告警 · 基本可用'],
+      fail: ['bad',  '不满足要求 · 存在阻断'],
+    };
+    const [bCls, bText] = overallMap[r.overall] || ['mute', r.overall || '完成'];
+    if (badge) { badge.className = 'badge ' + bCls; badge.textContent = `${bText} (${r.elapsed_ms ?? 0}ms)`; }
+    if (summary) summary.textContent = r.summary || '';
+    const itemMap = {
+      ok:   ['ok',   '通过'],
+      warn: ['warn', '告警'],
+      fail: ['bad',  '失败'],
+      skip: ['mute', '跳过'],
+    };
+    if (body) {
+      body.innerHTML = (r.checks || []).map(c => {
+        const [cls, label] = itemMap[c.status] || ['mute', c.status];
+        return `<tr>
+          <td><span class="badge ${cls}">${label}</span></td>
+          <td><b>${esc(c.name)}</b></td>
+          <td class="mono" style="color:var(--text);white-space:normal">${esc(c.detail)}</td>
+        </tr>`;
+      }).join('');
+    }
+    if (wrap) wrap.style.display = '';
+    toast(r.ready_for_video ? '服务自检通过' : '服务自检发现阻断项', r.ready_for_video ? 'ok' : 'bad');
+  } catch (e) {
+    if (badge) { badge.className = 'badge bad'; badge.textContent = '检测失败'; }
+    toast('自检请求失败：' + e.message, 'bad');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '重新自检'; }
+  }
 }
 function taskDuration(task) {
   if (task.total_elapsed == null && task.queue_elapsed == null) return task.elapsed ? `${task.elapsed}s` : '—';

@@ -2534,6 +2534,214 @@ def batch_set_accounts_enabled(req: AccountBatchEnabled, _=Depends(auth)):
         return result
 
 
+@app.post("/admin/self-check")
+def admin_self_check(_=Depends(auth)):
+    """服务自检：检查服务器资源、浏览器内核、FFmpeg、muse.ai 连通性、账号池与 R2 状态。"""
+    import shutil
+    import urllib.request
+
+    t0 = time.perf_counter()
+    checks: list[dict[str, Any]] = []
+
+    # 1. CPU & 内存
+    cpu_cnt = os.cpu_count() or 0
+    mem_total_gb: float | None = None
+    mem_avail_gb: float | None = None
+    try:
+        if os.path.exists("/proc/meminfo"):
+            info: dict[str, int] = {}
+            with open("/proc/meminfo", encoding="utf-8") as f:
+                for line in f:
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        info[parts[0].rstrip(":")] = int(parts[1])
+            if "MemTotal" in info:
+                mem_total_gb = info["MemTotal"] / 1024 / 1024
+            avail_kb = info.get("MemAvailable", info.get("MemFree"))
+            if avail_kb is not None:
+                mem_avail_gb = avail_kb / 1024 / 1024
+    except Exception:
+        pass
+
+    mem_parts = [f"CPU {cpu_cnt} 核"]
+    if mem_total_gb is not None:
+        mem_parts.append(f"总内存 {mem_total_gb:.1f} GB")
+    if mem_avail_gb is not None:
+        mem_parts.append(f"可用 {mem_avail_gb:.2f} GB")
+    if (mem_avail_gb is not None and mem_avail_gb < 0.35) or cpu_cnt < 1:
+        res_status = "fail"
+    elif (mem_avail_gb is not None and mem_avail_gb < 0.8) or cpu_cnt < 2:
+        res_status = "warn"
+    else:
+        res_status = "ok"
+    checks.append({
+        "key": "system",
+        "name": "服务器资源（CPU / 内存）",
+        "status": res_status,
+        "detail": " · ".join(mem_parts) + ("（建议 ≥ 2 核 / 可用内存 ≥ 1 GB）" if res_status != "ok" else ""),
+    })
+
+    # 2. 磁盘空间与写入权限
+    media_dir = CFG.media_dir
+    try:
+        os.makedirs(media_dir, exist_ok=True)
+        probe_file = os.path.join(media_dir, ".self_check_write_probe")
+        with open(probe_file, "w", encoding="utf-8") as f:
+            f.write("ok")
+        os.remove(probe_file)
+        usage = shutil.disk_usage(media_dir)
+        free_gb = usage.free / 1024 / 1024 / 1024
+        disk_status = "fail" if free_gb < 0.5 else ("warn" if free_gb < 2.0 else "ok")
+        checks.append({
+            "key": "disk",
+            "name": "媒体目录与磁盘空间",
+            "status": disk_status,
+            "detail": f"可写 · 剩余 {free_gb:.1f} GB（{media_dir}）",
+        })
+    except Exception as exc:
+        checks.append({
+            "key": "disk",
+            "name": "媒体目录与磁盘空间",
+            "status": "fail",
+            "detail": f"目录不可写或检查失败：{exc}",
+        })
+
+    # 3. 浏览器内核与引擎状态
+    chrome_bin = (
+        shutil.which("chromium")
+        or shutil.which("chromium-browser")
+        or shutil.which("google-chrome")
+        or shutil.which("google-chrome-stable")
+    )
+    browser_running = bool(engine.proc and engine.proc.poll() is None)
+    if not chrome_bin and not browser_running:
+        br_status = "fail"
+        br_detail = "未检测到 Chromium/Chrome 可执行文件且内置浏览器未运行"
+    elif browser_running:
+        br_status = "ok"
+        br_detail = f"内置浏览器运行中（{chrome_bin or 'custom'}）"
+    else:
+        br_status = "ok"
+        br_detail = f"已检测到浏览器（{chrome_bin}），当前按需空闲"
+    checks.append({
+        "key": "browser",
+        "name": "浏览器内核与引擎",
+        "status": br_status,
+        "detail": br_detail,
+    })
+
+    # 4. FFmpeg
+    ffmpeg_bin = shutil.which("ffmpeg")
+    checks.append({
+        "key": "ffmpeg",
+        "name": "FFmpeg 媒体处理",
+        "status": "ok" if ffmpeg_bin else "warn",
+        "detail": f"已安装（{ffmpeg_bin}）" if ffmpeg_bin else "未安装 FFmpeg，视频缩略图与转码功能将受限",
+    })
+
+    # 5. muse.ai 网络连通性
+    net_t0 = time.perf_counter()
+    try:
+        req_obj = urllib.request.Request(
+            "https://muse.ai/",
+            headers={"User-Agent": "Mozilla/5.0 (compatible; muse2api-self-check/1.0)"},
+            method="GET",
+        )
+        with urllib.request.urlopen(req_obj, timeout=8) as resp:
+            code = getattr(resp, "status", 200)
+            net_ms = int((time.perf_counter() - net_t0) * 1000)
+            net_status = "ok" if 200 <= code < 400 else "warn"
+            net_detail = f"可直连 muse.ai（HTTP {code} · {net_ms} ms）"
+    except Exception as exc:
+        net_ms = int((time.perf_counter() - net_t0) * 1000)
+        net_status = "fail"
+        net_detail = f"无法直连 muse.ai（{net_ms} ms）：{exc}"
+    checks.append({
+        "key": "muse_network",
+        "name": "muse.ai 网络连通性",
+        "status": net_status,
+        "detail": net_detail,
+    })
+
+    # 6. 账号池就绪度
+    accs = store.list_accounts()
+    now_ts = int(time.time())
+    enabled_accs = [a for a in accs if a.get("enabled", True)]
+    usable_accs = [
+        a for a in enabled_accs
+        if a.get("essential_ok", True) and a.get("ok") is not False
+        and (not a.get("expires_at") or a["expires_at"] > now_ts)
+    ]
+    if not enabled_accs:
+        acc_status = "fail"
+        acc_detail = f"总计 {len(accs)} 个账号，但没有已启用的账号，无法生成视频"
+    elif not usable_accs:
+        acc_status = "fail"
+        acc_detail = f"已启用 {len(enabled_accs)} 个，但当前无健康且未过期的可用账号"
+    elif len(usable_accs) < len(enabled_accs):
+        acc_status = "warn"
+        acc_detail = f"可用 {len(usable_accs)} / 已启用 {len(enabled_accs)}（总计 {len(accs)} 个）"
+    else:
+        acc_status = "ok"
+        acc_detail = f"可用 {len(usable_accs)} 个账号（总计 {len(accs)} 个）"
+    checks.append({
+        "key": "accounts",
+        "name": "账号池与会话就绪度",
+        "status": acc_status,
+        "detail": acc_detail,
+    })
+
+    # 7. Cloudflare R2（可选）
+    from r2_store import r2_store
+    if r2_store.enabled:
+        r2_t0 = time.perf_counter()
+        try:
+            r2_store._get_client().head_bucket(Bucket=r2_store.bucket)
+            r2_ms = int((time.perf_counter() - r2_t0) * 1000)
+            checks.append({
+                "key": "r2",
+                "name": "Cloudflare R2 对象存储",
+                "status": "ok",
+                "detail": f"存储桶 {r2_store.bucket} 连通正常（{r2_ms} ms）",
+            })
+        except Exception as exc:
+            checks.append({
+                "key": "r2",
+                "name": "Cloudflare R2 对象存储",
+                "status": "warn",
+                "detail": f"R2 连接失败（将回退本地存储）：{exc}",
+            })
+    else:
+        checks.append({
+            "key": "r2",
+            "name": "Cloudflare R2 对象存储",
+            "status": "skip",
+            "detail": "未配置 R2，当前使用本地媒体存储",
+        })
+
+    statuses = [c["status"] for c in checks]
+    has_fail = "fail" in statuses
+    has_warn = "warn" in statuses
+    overall = "fail" if has_fail else ("warn" if has_warn else "ok")
+    ready_for_video = not has_fail
+    if overall == "ok":
+        summary = "所有核心检查均已通过，当前服务器满足要求，可正常请求 muse 生成视频。"
+    elif overall == "warn":
+        summary = "核心条件已满足，可请求 muse 生成视频，但存在部分告警项建议关注。"
+    else:
+        failed_names = "、".join(c["name"] for c in checks if c["status"] == "fail")
+        summary = f"存在阻断项（{failed_names}），当前可能无法正常生成视频，请先处理。"
+
+    return {
+        "overall": overall,
+        "ready_for_video": ready_for_video,
+        "summary": summary,
+        "elapsed_ms": int((time.perf_counter() - t0) * 1000),
+        "checked_at": int(time.time()),
+        "checks": checks,
+    }
+
+
 @app.post("/admin/accounts/export")
 def export_accounts(req: AccountExportRequest, _=Depends(auth)):
     items = store.export_accounts(req.ids)

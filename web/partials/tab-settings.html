@@ -61,4 +61,30 @@
         </form>
       </div>
     </div>
+
+    <div class="card" id="selfCheckPanel" style="margin-top:16px">
+      <div class="card-bar">
+        <div class="card-bar-left">
+          <h3 style="margin:0">
+            <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+            服务自检
+          </h3>
+          <span class="badge mute" id="selfCheckBadge" style="font-size:11px">未检测</span>
+        </div>
+        <div class="card-bar-right">
+          <button class="primary" id="btnSelfCheck" type="button" onclick="runSelfCheck()">开始自检</button>
+        </div>
+      </div>
+      <div class="hint" id="selfCheckSummary">一键检测当前服务器 CPU/内存、磁盘、浏览器内核、FFmpeg、muse.ai 网络连通性、账号池与 R2 状态，判断是否满足生成视频要求。</div>
+      <div class="tblwrap" id="selfCheckWrap" style="display:none">
+        <table>
+          <thead><tr>
+            <th style="width:92px">状态</th>
+            <th style="width:210px">检查项</th>
+            <th>检测结果</th>
+          </tr></thead>
+          <tbody id="selfCheckBody"></tbody>
+        </table>
+      </div>
+    </div>
   </section>
