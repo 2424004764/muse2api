@@ -332,6 +332,8 @@ class MuseEngine:
         self.proxy_resolver = None
         self._last_http_renew: dict[str, float] = {}
         self._log = None
+        self._last_activity: float = time.monotonic()
+        self._sessions_since_start: int = 0
         os.makedirs(cfg.profile_dir, exist_ok=True)
 
     def _ensure_local(self):
@@ -372,6 +374,7 @@ class MuseEngine:
     def start(self):
         with self._start_lock:
             if self.proc and self.proc.poll() is None and self.browser:
+                self._last_activity = time.monotonic()
                 return
             env = dict(os.environ)
             env.setdefault("HOME", self.cfg.home_dir)
@@ -381,8 +384,13 @@ class MuseEngine:
                 "--headless=new", "--no-sandbox", "--disable-gpu",
                 "--disable-dev-shm-usage", "--disable-background-networking",
                 "--no-first-run", "--no-default-browser-check",
+                "--disable-extensions", "--disable-sync", "--disable-default-apps",
+                "--disable-translate", "--mute-audio",
+                "--disable-features=Translate,BackForwardCache,MediaRouter,OptimizationHints",
+                "--disk-cache-size=33554432",
+                "--js-flags=--max-old-space-size=512",
                 "--autoplay-policy=no-user-gesture-required",
-                "--window-size=1440,2400",
+                "--window-size=1280,900",
                 f"--remote-debugging-port={self.cfg.cdp_port}",
                 "--remote-allow-origins=*",
                 f"--user-data-dir={self.cfg.profile_dir}",
@@ -394,6 +402,7 @@ class MuseEngine:
                     v = http_json(self._debug_url(), timeout=1)
                     if v and "webSocketDebuggerUrl" in v:
                         self.browser = CDP(v["webSocketDebuggerUrl"], timeout=180)
+                        self._last_activity = time.monotonic()
                         return
                 except Exception:
                     pass
@@ -420,6 +429,8 @@ class MuseEngine:
                 try:
                     v = http_json(self._debug_url(), timeout=2)
                     self.browser = CDP(v["webSocketDebuggerUrl"], timeout=180)
+                    self._last_activity = time.monotonic()
+                    self._sessions_since_start = 0
                     return
                 except Exception as exc:  # noqa: BLE001
                     last = exc
@@ -451,33 +462,59 @@ class MuseEngine:
             except Exception:  # noqa: BLE001
                 pass
 
+    def _stop_locked(self):
+        self._close_page()
+        if self.browser:
+            with self._contexts_lock:
+                for ctx_id in list(self._active_contexts):
+                    try:
+                        self.browser.send("Target.disposeBrowserContext", {"browserContextId": ctx_id})
+                    except Exception:
+                        pass
+                self._active_contexts.clear()
+            try:
+                self.browser.close()
+            except Exception:
+                pass
+            self.browser = None
+        self._reap_proc()
+        with self._contexts_lock:
+            relays = list(self._proxy_relays)
+            self._proxy_relays.clear()
+        for relay in relays:
+            relay.close()
+        with self._contexts_lock:
+            download_dirs = list(self._download_dirs)
+            self._download_dirs.clear()
+        for directory in download_dirs:
+            shutil.rmtree(directory, ignore_errors=True)
+        self._sessions_since_start = 0
+
     def stop(self):
         with self._start_lock:
-            self._close_page()
-            if self.browser:
-                with self._contexts_lock:
-                    for ctx_id in list(self._active_contexts):
-                        try:
-                            self.browser.send("Target.disposeBrowserContext", {"browserContextId": ctx_id})
-                        except Exception:
-                            pass
-                    self._active_contexts.clear()
-                try:
-                    self.browser.close()
-                except Exception:
-                    pass
-                self.browser = None
-            self._reap_proc()
+            self._stop_locked()
+
+    def maybe_recycle(self) -> str | None:
+        """在无活跃会话时，按空闲超时或累计会话上限自动关闭 Chromium 释放内存。"""
+        with self._start_lock:
+            if not (self.proc and self.proc.poll() is None and self.browser):
+                return None
             with self._contexts_lock:
-                relays = list(self._proxy_relays)
-                self._proxy_relays.clear()
-            for relay in relays:
-                relay.close()
-            with self._contexts_lock:
-                download_dirs = list(self._download_dirs)
-                self._download_dirs.clear()
-            for directory in download_dirs:
-                shutil.rmtree(directory, ignore_errors=True)
+                if self._active_contexts:
+                    self._last_activity = time.monotonic()
+                    return None
+            max_sessions = getattr(self.cfg, "browser_max_sessions", 0)
+            if max_sessions > 0 and self._sessions_since_start >= max_sessions:
+                sessions = self._sessions_since_start
+                self._stop_locked()
+                return f"periodic_recycle(sessions={sessions})"
+            idle_timeout = getattr(self.cfg, "browser_idle_timeout", 0)
+            if idle_timeout > 0:
+                idle_sec = time.monotonic() - self._last_activity
+                if idle_sec >= idle_timeout:
+                    self._stop_locked()
+                    return f"idle_timeout(idle={idle_sec:.0f}s)"
+            return None
 
     # ---------------- 页面 ----------------
     @property
@@ -510,6 +547,9 @@ class MuseEngine:
             with self._contexts_lock:
                 self._active_contexts.discard(ctx_id)
             self.current_context_id = None
+        if p or ctx_id:
+            self._last_activity = time.monotonic()
+            self._sessions_since_start += 1
         self.current_acc_id = None
         local = self._ensure_local()
         relay = getattr(local, "proxy_relay", None)

@@ -3828,6 +3828,18 @@ async def admin_repo_push(payload: dict = Body(default={}), _=Depends(auth)):
     return await asyncio.to_thread(_do_push)
 
 
+async def _browser_reaper_loop():
+    """后台轻量协程：定期检查 Chromium 是否空闲超时或达到会话上限，自动关闭释放内存。"""
+    while True:
+        await asyncio.sleep(30)
+        try:
+            reason = await asyncio.to_thread(engine.maybe_recycle)
+            if reason:
+                log.info("【浏览器回收】已自动关闭空闲 Chromium (%s)，下次请求将按需拉起", reason)
+        except Exception as exc:  # noqa: BLE001
+            log.debug("【浏览器回收】检查异常: %s", exc)
+
+
 @app.on_event("startup")
 async def _startup():
     try:
@@ -3841,6 +3853,7 @@ async def _startup():
     if _seed_overload_from_tasks(store.list_tasks(200)):
         log.warning("【并行生成】最近的任务遇到过 muse.ai 过载，视频将先按并行模式生成")
     asyncio.create_task(_keepalive_loop())
+    asyncio.create_task(_browser_reaper_loop())
 
 
 @app.on_event("shutdown")
