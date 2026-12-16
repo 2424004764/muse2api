@@ -2469,10 +2469,107 @@ def admin_status(_=Depends(auth)):
     }
 
 
+# ------------------------- 系统资源采样 -------------------------
+_SYS_CPU_LOCK = threading.Lock()
+_SYS_CPU_PREV: tuple[int, int] | None = None
+
+
+def _read_proc_cpu_times() -> tuple[int, int] | None:
+    try:
+        with open("/proc/stat", "r", encoding="utf-8") as f:
+            line = f.readline()
+        if not line.startswith("cpu "):
+            return None
+        parts = [int(x) for x in line.split()[1:]]
+        if len(parts) < 4:
+            return None
+        idle = parts[3] + (parts[4] if len(parts) > 4 else 0)
+        total = sum(parts)
+        return idle, total
+    except OSError:
+        return None
+
+
+def _read_proc_meminfo() -> tuple[float, float, float] | None:
+    try:
+        info: dict[str, int] = {}
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            for line in f:
+                if ":" not in line:
+                    continue
+                k, v = line.split(":", 1)
+                tokens = v.strip().split()
+                if tokens and tokens[0].isdigit():
+                    info[k] = int(tokens[0])
+        total_kb = info.get("MemTotal", 0)
+        if total_kb <= 0:
+            return None
+        avail_kb = info.get("MemAvailable")
+        if avail_kb is None:
+            avail_kb = info.get("MemFree", 0) + info.get("Buffers", 0) + info.get("Cached", 0)
+        used_kb = max(0, total_kb - avail_kb)
+        mem_percent = round(used_kb / total_kb * 100.0, 1)
+        mem_used_gb = round(used_kb / (1024 * 1024), 2)
+        mem_total_gb = round(total_kb / (1024 * 1024), 2)
+        return mem_percent, mem_used_gb, mem_total_gb
+    except OSError:
+        return None
+
+
+def _get_system_metrics() -> dict[str, float] | None:
+    """采集当前节点的 CPU / 内存占用，优先读 /proc（零依赖），非 Linux 尝试 psutil。"""
+    global _SYS_CPU_PREV
+
+    mem = _read_proc_meminfo()
+    cpu_sample = _read_proc_cpu_times()
+    if mem is not None and cpu_sample is not None:
+        with _SYS_CPU_LOCK:
+            prev = _SYS_CPU_PREV
+            if prev is None:
+                _SYS_CPU_PREV = cpu_sample
+                time.sleep(0.05)
+                next_sample = _read_proc_cpu_times()
+                if next_sample is not None:
+                    prev = cpu_sample
+                    cpu_sample = next_sample
+                    _SYS_CPU_PREV = next_sample
+            else:
+                _SYS_CPU_PREV = cpu_sample
+        if prev is not None:
+            d_total = cpu_sample[1] - prev[1]
+            d_idle = cpu_sample[0] - prev[0]
+            cpu_pct = round(max(0.0, min(100.0, (1.0 - d_idle / d_total) * 100.0)), 1) if d_total > 0 else 0.0
+        else:
+            cpu_pct = 0.0
+        mem_pct, mem_used_gb, mem_total_gb = mem
+        return {
+            "cpu_percent": cpu_pct,
+            "mem_percent": mem_pct,
+            "mem_used_gb": mem_used_gb,
+            "mem_total_gb": mem_total_gb,
+        }
+
+    try:
+        import psutil  # type: ignore
+        vm = psutil.virtual_memory()
+        return {
+            "cpu_percent": round(float(psutil.cpu_percent(interval=None)), 1),
+            "mem_percent": round(float(vm.percent), 1),
+            "mem_used_gb": round(vm.used / (1024 ** 3), 2),
+            "mem_total_gb": round(vm.total / (1024 ** 3), 2),
+        }
+    except Exception:
+        return None
+
+
 # ------------------------- 管理：账号池 -------------------------
 @app.get("/admin/accounts")
 def list_accounts(_=Depends(auth)):
-    return {"accounts": store.list_accounts(), "stats": store.stats()}
+    return {
+        "accounts": store.list_accounts(),
+        "stats": store.stats(),
+        "system": _get_system_metrics(),
+    }
 
 
 @app.post("/admin/accounts")
