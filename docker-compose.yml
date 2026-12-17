@@ -18,7 +18,7 @@ services:
       - MUSE2API_PUBLIC_BASE=
       # 超时配置（秒）
       - MUSE2API_IMAGE_TIMEOUT=240
-      - MUSE2API_VIDEO_TIMEOUT=600
+      - MUSE2API_VIDEO_TIMEOUT=1000
       - MUSE2API_CHAT_TIMEOUT=300
     volumes:
       # 持久化账号配置、任务日志及媒体文件
