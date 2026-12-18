@@ -54,7 +54,8 @@ from config import CFG, validate_api_key
 from engine import (ESSENTIAL_COOKIES, MAX_REFERENCE_IMAGE_BYTES,
                     MAX_REFERENCE_IMAGES, MAX_REFERENCE_TOTAL_BYTES,
                     REFERENCE_MIME_EXT, MuseAuthError, MuseEngine, MuseGenerationError,
-                    MuseModelRefusalError, RefImageSafetyError, reference_kind)
+                    MuseModelRefusalError, MuseQuotaExceededError, RefImageSafetyError,
+                    is_quota_exceeded_text, quota_exceeded_reason, reference_kind)
 from engine import MuseProxyError, MuseServiceBusyError, MuseSessionUnavailable
 import shutil
 from store import (
@@ -1281,6 +1282,7 @@ def _run_generation(prompt: str, kind: str, timeout: int,
                     reference_image: str | None = None,
                     reference_images: list[str] | None = None,
                     on_acquired=None, on_account=None, on_queue=None, on_error=None) -> tuple[dict, str | None]:
+    store.release_expired_disabled_accounts()
     if not any(a.get("enabled", True) and a.get("cookies") for a in store.accounts):
         raise MuseGenerationError("没有可用的生成账号，请检查账号池")
     queue_timeout = QUEUE_POLICY.settings()["queue_timeout"]
@@ -1504,6 +1506,9 @@ def _run_generation_locked(prompt: str, kind: str, timeout: int,
         _clear_account_proxy()
 
 
+QUOTA_BAN_SECONDS = 7 * 86400
+
+
 def _record_generation_failure(cur_acc: dict, exc: Exception) -> Exception:
     """Book one failed attempt against its account and return the error to keep."""
     if isinstance(exc, MuseAuthError):
@@ -1512,6 +1517,15 @@ def _record_generation_failure(cur_acc: dict, exc: Exception) -> Exception:
         return exc
     if isinstance(exc, MuseProxyError):
         store.touch_keepalive(cur_acc["id"], None, f"代理异常: {str(exc)[:160]}")
+        engine.close_current_page()
+        return exc
+    if isinstance(exc, MuseQuotaExceededError) or (
+            isinstance(exc, MuseGenerationError) and is_quota_exceeded_text(str(exc))):
+        reason = getattr(exc, "reason", "") or quota_exceeded_reason(str(exc))
+        disabled = store.disable_account_temporarily(cur_acc["id"], QUOTA_BAN_SECONDS, reason)
+        until_ts = (disabled or {}).get("disabled_until")
+        log.warning("账号 %s (%s) 触发额度上限，已自动禁用 7 天（原因: %s，解禁时间戳: %s）",
+                    cur_acc.get("label", cur_acc["id"]), cur_acc["id"], reason, until_ts)
         engine.close_current_page()
         return exc
     if isinstance(exc, MuseGenerationError):
@@ -1523,6 +1537,28 @@ def _record_generation_failure(cur_acc: dict, exc: Exception) -> Exception:
         return exc
     engine.close_current_page()
     return MuseGenerationError(f"生成失败: {exc}")
+
+
+PUBLIC_GENERATION_ERROR = "生成失败，请稍后重试"
+
+
+def _public_error_message(error: Exception | str | None) -> str | None:
+    """对外接口脱敏：所有生成失败原因仅保留在管理端，用户端统一返回通用报错。"""
+    if error is None:
+        return None
+    if isinstance(error, str) and not error.strip():
+        return error
+    return PUBLIC_GENERATION_ERROR
+
+
+def _sanitize_public_task(task: dict) -> dict:
+    """对用户端查询的任务快照进行错误脱敏，不影响 store 持久化与管理端展示。"""
+    out = dict(task)
+    if out.get("error"):
+        out["error"] = _public_error_message(out["error"])
+    if out.get("last_error"):
+        out["last_error"] = _public_error_message(out["last_error"])
+    return out
 
 
 # ------------------------- 基础接口 -------------------------
@@ -1653,7 +1689,7 @@ def get_image_task(task_id: str, _=Depends(auth)):
     task = store.get_task(task_id)
     if not task or task.get("kind") != "image":
         raise HTTPException(404, "image task 不存在")
-    out = dict(task)
+    out = _sanitize_public_task(task)
     if out.get("status") == "completed":
         req = ImageRequest(prompt=out["prompt"], size=out.get("size"),
                            response_format=out.get("response_format") or "url")
@@ -1676,7 +1712,7 @@ async def images_generations(req: ImageRequest, _=Depends(auth)):
     except MuseAuthError as exc:
         raise HTTPException(401, str(exc)) from exc
     except MuseGenerationError as exc:
-        raise HTTPException(502, str(exc)) from exc
+        raise HTTPException(502, _public_error_message(exc)) from exc
     return _image_response(req, res)
 
 
@@ -1777,7 +1813,7 @@ async def images_edits(request: Request, _=Depends(auth)):
     except MuseAuthError as exc:
         raise HTTPException(401, str(exc)) from exc
     except MuseGenerationError as exc:
-        raise HTTPException(502, str(exc)) from exc
+        raise HTTPException(502, _public_error_message(exc)) from exc
 
     return _image_response(req_obj, res)
 
@@ -1831,7 +1867,7 @@ def get_video(task_id: str, _=Depends(auth)):
     t = store.get_task(task_id)
     if not t:
         raise HTTPException(404, "task 不存在")
-    out = dict(t)
+    out = _sanitize_public_task(t)
     status = out.get("status")
     if status in ("succeeded", "success", "done"):
         out["status"] = "completed"
@@ -3404,6 +3440,10 @@ async def run_keepalive_all(force: bool = False) -> dict:
         skipped = []
 
         try:
+            released = store.release_expired_disabled_accounts(now)
+            if released:
+                log.info("【自动解禁】已自动重新启用 %d 个封禁期满账号: %s",
+                         len(released), ", ".join(a.get("label", a["id"]) for a in released))
             include_disabled = getattr(CFG, "keepalive_disabled_accounts", False)
             accounts = [a for a in store.list_accounts() if include_disabled or a.get("enabled", True)]
             for a in accounts:

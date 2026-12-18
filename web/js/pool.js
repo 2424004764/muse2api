@@ -77,6 +77,50 @@ function proxyStatus(account){
   return '<div class="proxy-summary" title="' + esc(title) + '">' + esc(t(label)) + '</div>';
 }
 
+function fmtDate(ts){
+  if (!ts) return '—';
+  const d = new Date(ts * 1000);
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function statusBadgeCell(a){
+  const ok = a.ok;
+  const miss = a.essential_ok ? '' : ' <span class="badge bad" title="缺少核心 cookie，无法生成">缺核心</span>';
+  if (!a.enabled && (a.disabled_until || a.disabled_reason)){
+    const tipParts = [];
+    if (a.disabled_reason) tipParts.push(`封禁原因：${a.disabled_reason}`);
+    if (a.disabled_until) tipParts.push(`解禁日期：${fmtTime(a.disabled_until)}`);
+    const sub = a.disabled_until
+      ? `<div class="mono" style="font-size:10px;color:var(--muted);margin-top:2px" title="解禁日期：${esc(fmtTime(a.disabled_until))}">解禁 ${esc(fmtDate(a.disabled_until))}</div>`
+      : '';
+    return `<span class="badge bad" title="${esc(tipParts.join('\n'))}">● 封禁中</span>${miss}${sub}`;
+  }
+  const badge = !a.enabled ? '<span class="badge mute">已禁用</span>'
+              : ok === true  ? '<span class="badge ok">● 可用</span>'
+              : ok === false ? '<span class="badge bad">● 异常</span>'
+              : '<span class="badge warn">○ 未检测</span>';
+  return `${badge}${miss}`;
+}
+
+function noteCell(a){
+  if (!a.enabled && (a.disabled_reason || a.disabled_until)){
+    const parts = [];
+    const tipParts = [];
+    if (a.disabled_reason){
+      parts.push(`<div style="color:var(--bad)">封禁原因：${esc(a.disabled_reason)}</div>`);
+      tipParts.push(`封禁原因：${a.disabled_reason}`);
+    }
+    if (a.disabled_until){
+      const full = fmtTime(a.disabled_until);
+      parts.push(`<div style="color:var(--muted);font-size:11px;margin-top:2px">解禁日期：${esc(full)}</div>`);
+      tipParts.push(`解禁日期：${full}`);
+    }
+    return `<td class="mono ellip" title="${esc(tipParts.join('\n'))}">${parts.join('')}</td>`;
+  }
+  return `<td class="mono ellip" title="${esc(a.note||'')}">${esc(a.note || '—')}</td>`;
+}
+
 async function loadPool(){
   try{
     const d = await api('/admin/accounts');
@@ -128,24 +172,18 @@ async function loadPool(){
       if (!validIds.has(id)) selectedAccountIds.delete(id);
     }
     $('poolBody').innerHTML = accounts.map(a => {
-      const ok = a.ok;
-      const badge = !a.enabled ? '<span class="badge mute">已禁用</span>'
-                  : ok === true  ? '<span class="badge ok">● 可用</span>'
-                  : ok === false ? '<span class="badge bad">● 异常</span>'
-                  : '<span class="badge warn">○ 未检测</span>';
-      const miss = a.essential_ok ? '' : ' <span class="badge bad" title="缺少核心 cookie，无法生成">缺核心</span>';
       const checked = selectedAccountIds.has(a.id) ? 'checked' : '';
       return `<tr>
         <td style="text-align:center"><input type="checkbox" class="pool-row-check" data-id="${esc(a.id)}" ${checked} onchange="toggleSelectAccount('${esc(a.id)}', this.checked)"></td>
         <td><b>${esc(a.label)}</b><div class="mono ellip proxy-summary" title="${esc(a.proxy?.server || '默认网络')}">${esc(a.proxy?.server || '默认网络')}</div>${proxyStatus(a)}</td>
         <td class="mono">${esc(a.id)}</td>
-        <td>${badge}${miss}</td>
+        <td>${statusBadgeCell(a)}</td>
         <td>${expiryBadge(a)}</td>
         <td>${quotaBadge(a)}</td>
         <td><label class="switch" title="${a.enabled ? '点击禁用' : '点击启用'}"><input type="checkbox" ${a.enabled ? 'checked' : ''} onchange="toggleAcc('${a.id}', this.checked)"><span class="slider"></span></label></td>
         <td class="mono">${a.cookie_count}</td>
         <td class="mono" title="${a.last_used ? fmtTime(a.last_used) : ''}">${ago(a.last_used)}</td>
-        <td class="mono ellip" title="${esc(a.note||'')}">${esc(a.note || '—')}</td>
+        ${noteCell(a)}
         <td><div class="acts">
           <button class="ghost mini act-btn" onclick="testAcc('${a.id}')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>测试</span></button>
           <button class="ghost mini act-btn" onclick="keepaliveOne('${a.id}')" title="静默刷新会话令牌与有效期"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span>保活</span></button>

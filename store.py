@@ -183,22 +183,65 @@ class Store:
                    "cookies_exp": exp, "expires_at": account_expiry(exp, now),
                    "expiry_anchor": None,
                    "enabled": True, "created_at": now,
+                   "disabled_until": None, "disabled_reason": "",
                    "last_used": None, "last_keepalive": None, "use_count": 0,
                    "ok": None, "note": "", "synced_at": None}
             self.accounts.append(acc)
             _write(self.cfg.accounts_file, self.accounts)
             return acc
 
+    def _release_expired_locked(self, now: int | None = None) -> list[dict]:
+        """Re-enable accounts whose temporary disable period has elapsed."""
+        now_ts = int(now if now is not None else time.time())
+        released = []
+        for a in self.accounts:
+            until = a.get("disabled_until")
+            if not a.get("enabled", True) and _is_pos(until) and int(until) <= now_ts:
+                a["enabled"] = True
+                a["disabled_until"] = None
+                a["disabled_reason"] = ""
+                a["note"] = "封禁期满，已自动解禁"
+                a["checked_at"] = now_ts
+                released.append(a)
+        if released:
+            _write(self.cfg.accounts_file, self.accounts)
+        return released
+
+    def release_expired_disabled_accounts(self, now: int | None = None) -> list[dict]:
+        with _LOCK:
+            return [self.public_account(a) for a in self._release_expired_locked(now)]
+
+    def disable_account_temporarily(self, aid: str, duration_seconds: int, reason: str = "",
+                                    now: int | None = None) -> dict | None:
+        """Disable an account until now + duration_seconds with a persisted reason."""
+        with _LOCK:
+            now_ts = int(now if now is not None else time.time())
+            until_ts = now_ts + max(1, int(duration_seconds))
+            clean_reason = (reason or "账号额度已达上限").strip()[:200]
+            for a in self.accounts:
+                if a["id"] == aid:
+                    a["enabled"] = False
+                    a["disabled_until"] = until_ts
+                    a["disabled_reason"] = clean_reason
+                    a["note"] = f"已自动禁用: {clean_reason}"[:300]
+                    a["checked_at"] = now_ts
+                    _write(self.cfg.accounts_file, self.accounts)
+                    return a
+        return None
+
     @staticmethod
     def public_account(account: dict) -> dict:
         item = {k: v for k, v in account.items() if k not in ("cookies", "proxy")}
         item["proxy"] = public_proxy(account.get("proxy"))
         item["cookie_count"] = len(account.get("cookies", {}))
+        item["disabled_until"] = account.get("disabled_until")
+        item["disabled_reason"] = account.get("disabled_reason") or ""
         return item
 
     def list_accounts(self) -> list[dict]:
         with _LOCK:
             now = int(time.time())
+            self._release_expired_locked(now)
             out = []
             for a in self.accounts:
                 item = self.public_account(a)
@@ -240,6 +283,9 @@ class Store:
                 total += 1
                 if bool(a.get("enabled", True)) != enabled:
                     a["enabled"] = enabled
+                    if enabled:
+                        a["disabled_until"] = None
+                        a["disabled_reason"] = ""
                     changed += 1
             if changed:
                 _write(self.cfg.accounts_file, self.accounts)
@@ -270,6 +316,7 @@ class Store:
         """选择可用账号：优先复用当前已预热的健康账号（减少切号重连耗时），每满 15 次或遇错自动轮转。
         exclude_ids: 需要排除的账号 ID 集合（例如正在被其他并发线程占用的账号）。"""
         with _LOCK:
+            self._release_expired_locked()
             live = [a for a in self.accounts if a.get("enabled", True) and a.get("cookies")]
             if not live:
                 return None
@@ -336,6 +383,7 @@ class Store:
 
     def get_account(self, aid: str) -> dict | None:
         with _LOCK:
+            self._release_expired_locked()
             for a in self.accounts:
                 if a["id"] == aid:
                     return a
@@ -360,6 +408,13 @@ class Store:
                     for k, v in kw.items():
                         if v is not None or k == "ok":
                             a[k] = v
+                    if kw.get("enabled") is True:
+                        a["disabled_until"] = None
+                        a["disabled_reason"] = ""
+                    elif kw.get("enabled") is False and "disabled_until" not in kw:
+                        a["disabled_until"] = None
+                        if "disabled_reason" not in kw:
+                            a["disabled_reason"] = ""
                     if "cookies_exp" in kw and kw["cookies_exp"] is not None:
                         ce = a["cookies_exp"]
                         if _is_pos(ce.get("hatch_vml")):
@@ -375,6 +430,7 @@ class Store:
     def stats(self) -> dict:
         with _LOCK:
             now = int(time.time())
+            self._release_expired_locked(now)
             total = len(self.accounts)
             enabled = sum(1 for a in self.accounts if a.get("enabled", True))
             bad = sum(1 for a in self.accounts

@@ -241,6 +241,13 @@ class MuseModelRefusalError(MuseGenerationError):
     """Muse completed the turn with text instead of the requested media."""
 
 
+class MuseQuotaExceededError(MuseGenerationError):
+    """Account hit its Muse usage/generation quota limit and should be rested."""
+    def __init__(self, message: str, reason: str = ""):
+        super().__init__(message)
+        self.reason = reason or quota_exceeded_reason(message)
+
+
 class MuseServiceBusyError(MuseGenerationError):
     """Muse's own media backend reported a temporary outage (overload / HTTP 503).
 
@@ -251,6 +258,38 @@ class MuseServiceBusyError(MuseGenerationError):
 
 class RefImageSafetyError(MuseGenerationError):
     """A reference image source is forbidden by the configured input policy."""
+
+
+_QUOTA_LIMIT_RE = re.compile(
+    r"(?:额度不足|积分不足|点数不足|"
+    r"(?:额度|限额|限額|額度|配额|次数|用量)[^。！？!\n]{0,16}"
+    r"(?:已达上限|达到上限|已用完|用完|耗尽|用尽|超限|超出上限|不足)|"
+    r"(?:已达|达到|超出)[^。！？!\n]{0,16}(?:额度|限额|限額|額度|配额|生成)?上限|"
+    r"近\s*7\s*天[^。！？!\n]{0,20}(?:额度|限额|上限)|"
+    r"\bout of credits\b|\binsufficient credits\b|\bno credits left\b|\btoken limit\b|"
+    r"\bquota\s*(?:exceeded|reached|exhausted|limit)\b|"
+    r"\b(?:weekly|7[- ]day|video|image|generation|usage)\s+(?:limit|quota)\s+(?:reached|exceeded)\b|"
+    r"\breached\s+(?:your|the)\s+(?:weekly\s+|7[- ]day\s+)?(?:video\s+|image\s+|generation\s+)?(?:limit|quota)\b|"
+    r"\blimit reached\b)",
+    re.I,
+)
+
+
+def is_quota_exceeded_text(text: str) -> bool:
+    """Return True when page/model text indicates the account hit its quota limit."""
+    return bool(text and _QUOTA_LIMIT_RE.search(text))
+
+
+def quota_exceeded_reason(text: str = "", expect: str = "") -> str:
+    """Return a concise Chinese ban reason derived from a quota-limit message."""
+    s = text or ""
+    is_weekly = bool(re.search(r"近\s*7\s*天|7\s*天|每周|本周|weekly|7[- ]day", s, re.I))
+    prefix = "近 7 天" if is_weekly else ""
+    if expect == "video" or re.search(r"视频|video", s, re.I):
+        return f"{prefix}视频生成额度已达上限"
+    if expect == "image" or re.search(r"图片|生图|image", s, re.I):
+        return f"{prefix}图片生成额度已达上限"
+    return f"{prefix}账号额度已达上限"
 
 
 class _RefImageHTTPHandler(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
@@ -1756,8 +1795,9 @@ class MuseEngine:
                 elif unsent and elapsed > 60.0:
                     raise MuseGenerationError("提示词没有发出去（%s 仍在输入框里），终止等待并换号重试" % unsent)
 
-            if re.search(r"额度不足|积分不足|out of credits|达到上限|token limit", tail, re.I):
-                raise MuseGenerationError("账号额度不足")
+            if is_quota_exceeded_text(tail):
+                raise MuseQuotaExceededError(
+                    "账号额度不足", reason=quota_exceeded_reason(tail, expect))
             # A Stop button is also shown for messages never acknowledged by the gateway.
             if elapsed > 30.0 and cur_cnt == base_agent_cnt and re.search(
                     r"Still sending|Delivery not confirmed|正在发送|未确认送达", tail, re.I):
@@ -1794,6 +1834,10 @@ class MuseEngine:
                 else:
                     refusal_last, refusal_stable = refusal, 0
                 if refusal_stable >= 4 and elapsed > 8.0:
+                    if is_quota_exceeded_text(refusal):
+                        raise MuseQuotaExceededError(
+                            f"模型未生成媒体，仅返回文本: {refusal}",
+                            reason=quota_exceeded_reason(refusal, expect))
                     raise MuseModelRefusalError(f"模型未生成媒体，仅返回文本: {refusal}")
             else:
                 refusal_last, refusal_stable = "", 0
@@ -1811,6 +1855,10 @@ class MuseEngine:
                         if self._media_service_busy(cur_txt):
                             raise MuseServiceBusyError(
                                 f"Muse 媒体服务暂时不可用（上游过载/503），本次未生成媒体: {clean}")
+                        if is_quota_exceeded_text(clean):
+                            raise MuseQuotaExceededError(
+                                f"模型未生成媒体，仅返回文本: {clean}",
+                                reason=quota_exceeded_reason(clean, expect))
                         raise MuseModelRefusalError(
                             f"模型未生成媒体，仅返回文本: {clean}")
                 else:
