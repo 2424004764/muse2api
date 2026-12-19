@@ -2446,6 +2446,8 @@ async def anthropic_messages(req: AnthropicMessagesRequest, response: Response =
 def get_media(name: str):
     if "/" in name or "\\" in name or ".." in name:
         raise HTTPException(400, "非法文件名")
+    if name.startswith("."):
+        raise HTTPException(404, "文件不存在")
     p = os.path.join(CFG.media_dir, name)
     if not os.path.isfile(p):
         raise HTTPException(404, "文件不存在")
@@ -2491,7 +2493,10 @@ def admin_status(_=Depends(auth)):
         "stats": store.stats(),
         "generation_queue": QUEUE_POLICY.settings(),
         "tasks": store.list_tasks(20),
-        "media_count": len(os.listdir(CFG.media_dir))
+        "media_count": sum(
+            1 for name in os.listdir(CFG.media_dir)
+            if not name.startswith(".") and os.path.isfile(os.path.join(CFG.media_dir, name))
+        )
         if os.path.isdir(CFG.media_dir) else 0,
         "browser_running": bool(engine.proc and engine.proc.poll() is None),
         "essential_cookies": list(ESSENTIAL_COOKIES),
@@ -3278,6 +3283,8 @@ def admin_media(_=Depends(auth)):
     items = []
     if os.path.isdir(d):
         for name in os.listdir(d):
+            if name.startswith("."):
+                continue
             p = os.path.join(d, name)
             if not os.path.isfile(p):
                 continue
@@ -3532,6 +3539,8 @@ def _cleanup_storage_sync() -> dict:
     if retention_days > 0 and os.path.isdir(CFG.media_dir):
         cutoff = now - retention_days * 86400
         for name in os.listdir(CFG.media_dir):
+            if name.startswith("."):
+                continue
             p = os.path.join(CFG.media_dir, name)
             try:
                 if os.path.isfile(p) and os.stat(p).st_mtime < cutoff:
