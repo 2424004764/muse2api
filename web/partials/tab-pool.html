@@ -87,6 +87,11 @@
           </h3>
           <span class="badge info" id="poolSelectedBadge" style="display:none;font-size:11px"></span>
           <span class="badge ok" id="keepaliveBadge" style="font-size:11px">● 自动保活轮转中 (30m)</span>
+          <div class="pool-filter" id="poolFilter" role="group" aria-label="按启用状态筛选">
+            <button type="button" class="pool-filter-btn active" data-filter="all" onclick="setPoolFilter('all')">全部 <span class="pool-filter-cnt" id="poolCntAll">0</span></button>
+            <button type="button" class="pool-filter-btn" data-filter="enabled" onclick="setPoolFilter('enabled')">已启用 <span class="pool-filter-cnt" id="poolCntEnabled">0</span></button>
+            <button type="button" class="pool-filter-btn" data-filter="disabled" onclick="setPoolFilter('disabled')">已禁用 <span class="pool-filter-cnt" id="poolCntDisabled">0</span></button>
+          </div>
         </div>
         <div class="card-bar-right" style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="secondary" id="btnExportSelected" onclick="exportSelectedAccounts()" disabled style="font-size:12px;padding:6px 14px">导出所选 JSON</button>

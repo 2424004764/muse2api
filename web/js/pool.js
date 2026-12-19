@@ -66,6 +66,82 @@ function expiryBadge(a){
 
 /* ================= 账号池 ================= */
 let accounts = [];
+let poolFilter = 'all';
+
+function filteredAccounts(){
+  if (poolFilter === 'enabled') return accounts.filter(a => a.enabled);
+  if (poolFilter === 'disabled') return accounts.filter(a => !a.enabled);
+  return accounts;
+}
+
+function setPoolFilter(mode){
+  poolFilter = (mode === 'enabled' || mode === 'disabled') ? mode : 'all';
+  document.querySelectorAll('#poolFilter .pool-filter-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.filter === poolFilter);
+  });
+  renderPoolTable();
+}
+
+function renderPoolTable(){
+  const enabledCnt = accounts.filter(a => a.enabled).length;
+  const disabledCnt = accounts.length - enabledCnt;
+  if ($('poolCntAll')) $('poolCntAll').textContent = accounts.length;
+  if ($('poolCntEnabled')) $('poolCntEnabled').textContent = enabledCnt;
+  if ($('poolCntDisabled')) $('poolCntDisabled').textContent = disabledCnt;
+
+  if (!accounts.length){
+    selectedAccountIds.clear();
+    if ($('poolCount')) $('poolCount').textContent = '0';
+    syncSelectionUi();
+    $('poolBody').innerHTML = '<tr><td colspan="11" class="empty">还没有账号。去「获取 Cookie」页签按三步导入一个</td></tr>';
+    return;
+  }
+  const validIds = new Set(accounts.map(a => a.id));
+  for (const id of [...selectedAccountIds]) {
+    if (!validIds.has(id)) selectedAccountIds.delete(id);
+  }
+  const visible = filteredAccounts();
+  if ($('poolCount')) {
+    $('poolCount').textContent = poolFilter === 'all' ? String(accounts.length) : `${visible.length}/${accounts.length}`;
+  }
+  if (!visible.length){
+    const emptyMsg = poolFilter === 'enabled' ? '当前没有已启用的账号' : '当前没有已禁用的账号';
+    $('poolBody').innerHTML = `<tr><td colspan="11" class="empty">${emptyMsg}</td></tr>`;
+    syncSelectionUi();
+    return;
+  }
+  $('poolBody').innerHTML = visible.map(a => {
+    const checked = selectedAccountIds.has(a.id) ? 'checked' : '';
+    return `<tr>
+      <td style="text-align:center"><input type="checkbox" class="pool-row-check" data-id="${esc(a.id)}" ${checked} onchange="toggleSelectAccount('${esc(a.id)}', this.checked)"></td>
+      <td><b>${esc(a.label)}</b><div class="mono ellip proxy-summary" title="${esc(a.proxy?.server || '默认网络')}">${esc(a.proxy?.server || '默认网络')}</div>${proxyStatus(a)}</td>
+      <td class="mono">${esc(a.id)}</td>
+      <td>${statusBadgeCell(a)}</td>
+      <td>${expiryBadge(a)}</td>
+      <td>${quotaBadge(a)}</td>
+      <td><label class="switch" title="${a.enabled ? '点击禁用' : '点击启用'}"><input type="checkbox" ${a.enabled ? 'checked' : ''} onchange="toggleAcc('${a.id}', this.checked)"><span class="slider"></span></label></td>
+      <td class="mono">${a.cookie_count}</td>
+      <td class="mono" title="${a.last_used ? fmtTime(a.last_used) : ''}">${ago(a.last_used)}</td>
+      ${noteCell(a)}
+      <td><div class="acts">
+        <button class="ghost mini act-btn" onclick="testAcc('${a.id}')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>测试</span></button>
+        <button class="ghost mini act-btn" onclick="keepaliveOne('${a.id}')" title="静默刷新会话令牌与有效期"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span>保活</span></button>
+        <button class="ghost mini act-btn" onclick="queryQuota('${a.id}', this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg><span>额度</span></button>
+        <div class="more-wrap">
+          <button class="ghost mini more-trigger" type="button" aria-label="更多操作" aria-expanded="false" onclick="toggleRowMenu(event, this)">···</button>
+          <div class="more-menu" role="menu">
+            <button type="button" role="menuitem" onclick="closeRowMenus();openProxy('${a.id}')">代理</button>
+            <button type="button" role="menuitem" onclick="closeRowMenus();renameAcc('${a.id}','${esc(a.label)}')">改名</button>
+            <button type="button" role="menuitem" onclick="closeRowMenus();updateCookies('${a.id}')">更新Cookie</button>
+            <div class="menu-sep"></div>
+            <button type="button" role="menuitem" class="danger-item" onclick="closeRowMenus();delAcc('${a.id}','${esc(a.label)}')">删除</button>
+          </div>
+        </div>
+      </div></td>
+    </tr>`;
+  }).join('');
+  syncSelectionUi();
+}
 
 function proxyStatus(account){
   if (!account.proxy) return '';
@@ -161,47 +237,7 @@ async function loadPool(){
       bar.style.display = 'none';
     }
 
-    if (!accounts.length){
-      selectedAccountIds.clear();
-      syncSelectionUi();
-      $('poolBody').innerHTML = '<tr><td colspan="11" class="empty">还没有账号。去「获取 Cookie」页签按三步导入一个</td></tr>';
-      return;
-    }
-    const validIds = new Set(accounts.map(a => a.id));
-    for (const id of [...selectedAccountIds]) {
-      if (!validIds.has(id)) selectedAccountIds.delete(id);
-    }
-    $('poolBody').innerHTML = accounts.map(a => {
-      const checked = selectedAccountIds.has(a.id) ? 'checked' : '';
-      return `<tr>
-        <td style="text-align:center"><input type="checkbox" class="pool-row-check" data-id="${esc(a.id)}" ${checked} onchange="toggleSelectAccount('${esc(a.id)}', this.checked)"></td>
-        <td><b>${esc(a.label)}</b><div class="mono ellip proxy-summary" title="${esc(a.proxy?.server || '默认网络')}">${esc(a.proxy?.server || '默认网络')}</div>${proxyStatus(a)}</td>
-        <td class="mono">${esc(a.id)}</td>
-        <td>${statusBadgeCell(a)}</td>
-        <td>${expiryBadge(a)}</td>
-        <td>${quotaBadge(a)}</td>
-        <td><label class="switch" title="${a.enabled ? '点击禁用' : '点击启用'}"><input type="checkbox" ${a.enabled ? 'checked' : ''} onchange="toggleAcc('${a.id}', this.checked)"><span class="slider"></span></label></td>
-        <td class="mono">${a.cookie_count}</td>
-        <td class="mono" title="${a.last_used ? fmtTime(a.last_used) : ''}">${ago(a.last_used)}</td>
-        ${noteCell(a)}
-        <td><div class="acts">
-          <button class="ghost mini act-btn" onclick="testAcc('${a.id}')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>测试</span></button>
-          <button class="ghost mini act-btn" onclick="keepaliveOne('${a.id}')" title="静默刷新会话令牌与有效期"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span>保活</span></button>
-          <button class="ghost mini act-btn" onclick="queryQuota('${a.id}', this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg><span>额度</span></button>
-          <div class="more-wrap">
-            <button class="ghost mini more-trigger" type="button" aria-label="更多操作" aria-expanded="false" onclick="toggleRowMenu(event, this)">···</button>
-            <div class="more-menu" role="menu">
-              <button type="button" role="menuitem" onclick="closeRowMenus();openProxy('${a.id}')">代理</button>
-              <button type="button" role="menuitem" onclick="closeRowMenus();renameAcc('${a.id}','${esc(a.label)}')">改名</button>
-              <button type="button" role="menuitem" onclick="closeRowMenus();updateCookies('${a.id}')">更新Cookie</button>
-              <div class="menu-sep"></div>
-              <button type="button" role="menuitem" class="danger-item" onclick="closeRowMenus();delAcc('${a.id}','${esc(a.label)}')">删除</button>
-            </div>
-          </div>
-        </div></td>
-      </tr>`;
-    }).join('');
-    syncSelectionUi();
+    renderPoolTable();
   }catch(e){
     $('poolBody').innerHTML = authOK === false
       ? '<tr><td colspan="11" class="empty">🔑 请先在右上角填入 API Key 并点「保存」</td></tr>'
@@ -399,12 +435,14 @@ async function keepaliveAll(){
 const selectedAccountIds = new Set();
 
 function syncSelectionUi(){
+  const visible = filteredAccounts();
+  const visibleSelected = visible.filter(a => selectedAccountIds.has(a.id)).length;
   const total = accounts.length;
   const count = selectedAccountIds.size;
   const allCb = $('poolSelectAll');
   if (allCb) {
-    allCb.checked = total > 0 && count === total;
-    allCb.indeterminate = count > 0 && count < total;
+    allCb.checked = visible.length > 0 && visibleSelected === visible.length;
+    allCb.indeterminate = visibleSelected > 0 && visibleSelected < visible.length;
   }
   const btn = $('btnExportSelected');
   if (btn) {
@@ -433,8 +471,11 @@ function toggleSelectAccount(id, checked){
 }
 
 function toggleSelectAllAccounts(checked){
-  selectedAccountIds.clear();
-  if (checked) accounts.forEach(a => selectedAccountIds.add(a.id));
+  const visible = filteredAccounts();
+  visible.forEach(a => {
+    if (checked) selectedAccountIds.add(a.id);
+    else selectedAccountIds.delete(a.id);
+  });
   document.querySelectorAll('.pool-row-check').forEach(cb => { cb.checked = checked; });
   syncSelectionUi();
 }
