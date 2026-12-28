@@ -1,8 +1,23 @@
 /* ================= 额度显示 ================= */
+function fmtCooldownLeft(sec){
+  const s = Math.max(0, Number(sec) || 0);
+  if (s < 60) return '<1m';
+  const h = Math.floor(s / 3600);
+  const m = Math.ceil((s % 3600) / 60);
+  return h > 0 ? `${h}h${m}m` : `${m}m`;
+}
+function videoUsageLine(a){
+  if (a.video_24h_count == null) return '';
+  const cnt = Number(a.video_24h_count || 0);
+  const cls = cnt >= 30 ? 'color:var(--bad)' : cnt >= 20 ? 'color:var(--warn)' : 'color:var(--muted)';
+  const nextStr = a.video_next_slot_at ? `\n最早一条将于 ${fmtTime(a.video_next_slot_at)} 滚出24h窗口` : '';
+  return `<div class="mono" style="font-size:11px;margin-top:2px;${cls}" title="近24小时滚动视频完成数${nextStr}">24h视频: ${cnt}条</div>`;
+}
 function quotaBadge(a){
   const q = a.quota;
+  const vline = videoUsageLine(a);
   if (!q || !q.found){
-    return '<span class="badge mute" title="还没查过。点「操作」里的「额度」实时查询">未查</span>';
+    return '<span class="badge mute" title="还没查过。点「操作」里的「额度」实时查询">未查</span>' + vline;
   }
   const pct = (q.weekly_used_pct != null) ? q.weekly_used_pct : null;
   const cls = pct == null ? 'info' : pct < 50 ? 'ok' : pct < 80 ? 'warn' : 'bad';
@@ -16,7 +31,7 @@ function quotaBadge(a){
   const main = pct != null ? `${plan} · 已用 ${pct}%` : plan;
   const age = q.checked_at ? `<div class="mono" style="font-size:10px;color:var(--muted);margin-top:2px">查询 ${ago(q.checked_at)}</div>` : '';
   const sub = (q.extra_left ? `<div class="mono" style="font-size:11px;color:var(--muted);margin-top:2px">+${esc(q.extra_left)}</div>` : '') + age;
-  return `<span class="badge ${cls}" title="${esc(title)}">${esc(main)}</span>${sub}`;
+  return `<span class="badge ${cls}" title="${esc(title)}">${esc(main)}</span>${sub}${vline}`;
 }
 
 async function queryQuota(aid, btn){
@@ -245,6 +260,15 @@ async function loadPool(){
   }
 }
 
+async function clearCooldown(aid){
+  try{
+    await api(`/admin/accounts/${aid}/clear-cooldown`, {method:'POST'});
+    toast('已解除该账号的视频冷却', 'ok');
+    loadPool();
+  }catch(e){
+    toast('解除冷却失败：' + e.message, 'bad');
+  }
+}
 function closeRowMenus(){
   document.querySelectorAll('.more-menu.open').forEach(m => m.classList.remove('open'));
   document.querySelectorAll('.more-trigger[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false'));
@@ -285,7 +309,11 @@ async function addAccount(fromManual){
     else toast(`成功导入 ${r.count} 个账号`, 'ok');
     ckEl.value = ''; labelEl.value = '';
     loadPool();
-  }catch(e){ toast('导入失败：' + e.message, 'bad'); }
+  }catch(e){
+    // 请求失败后立即重新读取后端，避免页面继续显示旧的账号数量。
+    await loadPool();
+    toast('导入失败：' + e.message, 'bad');
+  }
 }
 
 async function testAcc(id){

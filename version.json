@@ -1,15 +1,17 @@
 {
-  "version": "1.6.15",
-  "updated_at": "2026-12-13",
+  "version": "1.6.20",
+  "updated_at": "2026-12-23",
   "repo": "https://github.com/czg86389-hub/muse2api",
   "highlights": [
-    "1.6.15：修复视频懒加载取片与内置通道拦截（#81/#82/#86/#79）+ 双层静默保活 One-Tap 30d/90d 自动免密续签。适配 muse.ai 12 月视频封面懒加载改版（自动点开查看器提取真实 <video> 流）与内置通道确认提示，修复中文首帧回复误判；打通原生 One-Tap 免密续签协议，在 hatch_sess(<15天)/device(<15天)/one_tap(<30天) 临期或 401 时按账号独立代理自动续满 30 天登录态与 90 天免密令牌。",
-    "多模态对话与稳定性增强：/v1/chat/completions 与 /v1/responses 支持 image_url / input_image 真实看图上传（#22/#77）；修复助手后台检索超过 5 秒提前断流（#61/#85）及弱网单次导航卡住干等超时（#84）；新增 Windows 10/11 裸机一键控制脚本（#59）；修复 CDP __Host- Cookie 注入、伪造 7 天有效期回写、真实 min(hatch_vml, hatch_sess) 寿命徽标与 Store RLock/写盘节流。",
-    "只需更新服务，浏览器扩展保持 1.0.3、油猴脚本保持 1.1.2 无需升级（旧版扩展用户仍须在每个浏览器配置中手动加载升级至 1.0.3）。"
+    "1.6.20：修复多参考图生图/编辑误返参考图或等待超时（#100）+ 单图 [图1]/@Image1 非首帧角色对照与视频/生图强制直出免反问 + 视频轮询选号与周额度真实重置时间冷却（#101/#102）+ 管理台与 Windows 稳定性修复（#103/#104）。",
+    "多参考图查看器隔离与单图标签修复：图片查看器取原图严格限定在弹窗内并排除打开前已挂载的用户气泡参考图，防止 1024x1024 参考图抢占成品或误拉黑真缩略图导致超时（#100）；提示词携带 [图1]/@Image1 时单图也自动生成附件对照而不再强绑第 0 秒首帧，并禁止助手在生成前因台词字速或细节差异停工反问定版。",
+    "视频公平轮转与额度识别（#101/#102）：视频选号改为「最久未用优先（近似轮询），24h 成片数次之」，避免 0 成功异常号粘滞吸单；周额度冷却优先采用账号额度快照的真实 weekly_reset 时间；补齐 video_daily_budget_exhausted 过去 7 天限额报错识别；合入 Windows Git 子进程无黑窗（#103）与导号失败刷新池列表（#104）。",
+    "只需更新服务，浏览器扩展保持 1.0.3、油猴脚本保持 1.1.2 无需升级。"
   ],
   "highlights_en": [
-    "1.6.15: lazy-loaded video viewer extraction & built-in channel auto-pick (#81/#82/#86/#79) + native One-Tap 30d/90d silent session renewal. Adapts to muse.ai's poster-only video cards (extracting real <video> streams from the viewer dialog) and built-in channel prompts; fixes Chinese first-frame status replies; proactively and reactively (on HTTP 401) renews hatch_sess (+30d) and __Host-hatch_one_tap (+90d) over each account's isolated proxy.",
-    "Multimodal chat & reliability: /v1/chat/completions and /v1/responses now upload image_url / input_image inputs (#22/#77); fixes premature 5s stream cutoff during multi-stage assistant retrieval (#61/#85) and adds two-stage Page.navigate retry on stalled loads (#84); adds Windows 10/11 bare-metal control scripts (#59); fixes CDP __Host- cookie injection, min(hatch_vml, hatch_sess) expiry badges, Store RLock safety, and progress disk-write throttling.",
-    "Update the service only; browser extension 1.0.3 and userscript 1.1.2 are unchanged (older installs must still manually reload 1.0.3 in every browser profile)."
+    "1.6.20: Fixes multi-reference image edit returning reference images or timing out (#100) + single-image [图1]/@Image1 non-first-frame legend & direct-generation rule + fair LRU video rotation & real weekly_reset cooldown (#101/#102) + Windows & admin UI fixes (#103/#104).",
+    "Multi-reference lightbox isolation & single-reference tags: scopes full-size image extraction strictly to newly mounted dialog images (excluding pre-existing user-bubble reference previews so 1024x1024 inputs never hijack results or blacklist the generated card into timeout, #100); honors [图1]/@Image1 legends even for 1-image prompts without forcing frame-0 I2V, and instructs Muse to generate directly without pausing to ask for script/speech-rate confirmation.",
+    "Fair video rotation & quota detection (#101/#102): orders video account selection by least-recently-used first (preventing 0-success accounts from monopolizing jobs), cools weekly-exhausted accounts until their parsed weekly_reset timestamp when available, recognizes video_daily_budget_exhausted 7-day limit codes, hides git console flashes under pythonw.exe on Windows (#103), and refreshes the pool table on import error (#104).",
+    "Update the service only; browser extension 1.0.3 and userscript 1.1.2 are unchanged."
   ]
 }
