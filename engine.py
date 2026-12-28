@@ -2795,21 +2795,37 @@ class MuseEngine:
             return checked(data, mime)
 
         if img.startswith(("http://", "https://")):
-            try:
-                req = urllib.request.Request(img, headers={"User-Agent": "Mozilla/5.0"})
-                response = (urllib.request.urlopen(req, timeout=20)
-                            if self.cfg.ref_image_private_fetch
-                            else _open_public_ref_image(img))
-                with response as resp:
-                    declared = resp.headers.get("Content-Type")
-                    mime = resp.headers.get_content_type() if declared else ""
-                    data = resp.read(MAX_REFERENCE_IMAGE_BYTES + 1)
-                return checked(data, mime, name=urllib.parse.urlsplit(img).path)
-            except (RefImageSafetyError, MuseGenerationError):
-                raise
-            except Exception as exc:
-                raise MuseGenerationError(
-                    f"下载远程参考图失败: {type(exc).__name__}") from exc
+            last_exc: Exception | None = None
+            retry_delays = (0.6, 1.5)
+            for attempt in range(len(retry_delays) + 1):
+                try:
+                    req = urllib.request.Request(img, headers={"User-Agent": "Mozilla/5.0"})
+                    response = (urllib.request.urlopen(req, timeout=20)
+                                if self.cfg.ref_image_private_fetch
+                                else _open_public_ref_image(img))
+                    with response as resp:
+                        declared = resp.headers.get("Content-Type")
+                        mime = resp.headers.get_content_type() if declared else ""
+                        data = resp.read(MAX_REFERENCE_IMAGE_BYTES + 1)
+                    return checked(data, mime, name=urllib.parse.urlsplit(img).path)
+                except (RefImageSafetyError, MuseGenerationError):
+                    raise
+                except urllib.error.HTTPError as exc:
+                    last_exc = exc
+                    if exc.code not in (429, 500, 502, 503, 504) or attempt >= len(retry_delays):
+                        break
+                    log.warning("下载远程参考图临时失败 (HTTP %s)，第 %d/%d 次重试: %s",
+                                exc.code, attempt + 1, len(retry_delays), img[:120])
+                    time.sleep(retry_delays[attempt])
+                except Exception as exc:
+                    last_exc = exc
+                    if attempt >= len(retry_delays):
+                        break
+                    log.warning("下载远程参考图失败 (%s)，第 %d/%d 次重试: %s",
+                                type(exc).__name__, attempt + 1, len(retry_delays), img[:120])
+                    time.sleep(retry_delays[attempt])
+            raise MuseGenerationError(
+                f"下载远程参考图失败: {type(last_exc).__name__}") from last_exc
 
         # Raw Base64 contains no server-side path and remains safe in restricted mode.
         try:
