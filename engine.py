@@ -41,7 +41,7 @@ log = logging.getLogger("muse2api")
 ATT_SEL = '[data-testid^="hatch-chat-attachment-presentation-"]'
 # 参考素材上限对齐 muse.ai 网页端（maxFilesPerUpload=10 / maxFileSize=40 MiB /
 # maxVideoDurationSeconds=120）。常量名沿用 *_IMAGES，但统计的是全部素材。
-MAX_REFERENCE_IMAGES = 10
+MAX_REFERENCE_IMAGES = 20
 MAX_REFERENCE_IMAGE_BYTES = 40 * 1024 * 1024
 MAX_REFERENCE_TOTAL_BYTES = 100 * 1024 * 1024
 MAX_REFERENCE_VIDEO_SECONDS = 120
