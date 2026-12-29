@@ -1153,7 +1153,7 @@ def parse_tool_calls(text: str) -> tuple[list[dict] | None, str]:
 
 
 # Muse Video 2：单段 4–30 秒，6 种画幅（官方 2026-12-16）
-VIDEO_MIN_SECONDS, VIDEO_MAX_SECONDS = 4, 30
+VIDEO_MIN_SECONDS, VIDEO_MAX_SECONDS = 4, 120
 VIDEO_RATIOS = {"21:9": 21 / 9, "16:9": 16 / 9, "4:3": 4 / 3, "1:1": 1.0, "3:4": 3 / 4, "9:16": 9 / 16}
 _RATIO_WORDS = {
     "9:16": ("9:16", "9/16", "portrait", "vertical", "竖屏"),
