@@ -1574,6 +1574,7 @@ class MuseEngine:
         "    iSrc: img ? (img.currentSrc || img.src || '') : '',"
         "    w: primary ? (primary.videoWidth || primary.naturalWidth || 0) : 0,"
         "    h: primary ? (primary.videoHeight || primary.naturalHeight || 0) : 0,"
+        "    dur: (v && v.duration > 0 && isFinite(v.duration)) ? v.duration : 0,"
         "    videoWrapper: !!wrap,"
         "    videoReady: wrap ? (wrap.getAttribute('data-hatch-video-ready') || '') : '',"
         "    label: (wrap || el).getAttribute('aria-label') || ''"
@@ -1769,7 +1770,8 @@ class MuseEngine:
 
     def _wait_attachment(self, baseline_src: str, timeout: int, expect: str,
                          on_progress=None, base_agent_cnt: int = 0,
-                         base_att_cnt: int = 0, stop_event=None, baseline_sources=None) -> dict | None:
+                         base_att_cnt: int = 0, stop_event=None, baseline_sources=None,
+                         expected_duration: int | None = None) -> dict | None:
         baseline_sources = set(baseline_sources or ()) | {baseline_src}
         deadline = time.time() + timeout
         t_start = time.time()
@@ -1787,6 +1789,7 @@ class MuseEngine:
         option_clicks = 0
         option_txt, option_stable = "", 0
         option_retry_at = 0.0
+
         while time.time() < deadline:
             if stop_event is not None and stop_event.is_set():
                 raise MuseGenerationError("客户端已断开连接，终止生成任务")
@@ -1835,6 +1838,35 @@ class MuseEngine:
                 if is_media_card:
                     media_att_cnt += 1
 
+            elapsed = time.time() - t_start
+            cur_cnt = base_agent_cnt
+            cur_txt = ""
+            has_stop = False
+            tail = ""
+            try:
+                st_raw = self.page.js("""(function(baseCnt){
+                    var bs=[].slice.call(document.querySelectorAll('div[class*="hatch-chat-groupable-bubble"]'))
+                        .filter(function(b){return /hatch-agent-bubble-bg/.test(b.className||'');});
+                    var turn = bs.slice(Math.max(0, baseCnt));
+                    var picked = turn.length ? turn : bs.slice(-1);
+                    var turnTxt = picked.map(function(b){return (b.innerText||'').trim();})
+                        .filter(Boolean).join('\\n');
+                    var hasStop = !!(document.querySelector('[data-testid="hatch-composer-stop-button"]')
+                        || document.querySelector('button[aria-label*="Stop" i]')
+                        || document.querySelector('button[aria-label*="停止"]'));
+                    var tail = document.body ? (document.body.innerText||'').slice(-1200) : '';
+                    return JSON.stringify({cnt: bs.length, txt: turnTxt, stop: hasStop, tail: tail,
+                        path: location.pathname || '', href: location.href || ''});
+                })(%d)""" % max(0, int(base_agent_cnt)))
+                st = json.loads(st_raw) if st_raw else {}
+            except Exception:
+                st = {}
+            tail = st.get("tail") or ""
+            cur_cnt = int(st.get("cnt") or 0)
+            cur_txt = st.get("txt") or ""
+            has_stop = bool(st.get("stop"))
+            path = st.get("path") or ""
+
             unseen_atts = [
                 a for a in matching_atts
                 if ((a.get("vSrc") if expect == "video" else None) or a.get("src") or "") not in baseline_sources
@@ -1868,36 +1900,8 @@ class MuseEngine:
                     if resolved and resolved.get("src") and resolved["src"] not in baseline_sources:
                         found = dict(att)
                         found.update({"vSrc": resolved["src"], "w": resolved["w"],
-                                      "h": resolved["h"], "viewer": True})
+                                      "h": resolved["h"], "dur": resolved.get("dur", 0), "viewer": True})
                         return found
-            elapsed = time.time() - t_start
-            cur_cnt = base_agent_cnt
-            cur_txt = ""
-            has_stop = False
-            tail = ""
-            try:
-                st_raw = self.page.js("""(function(baseCnt){
-                    var bs=[].slice.call(document.querySelectorAll('div[class*="hatch-chat-groupable-bubble"]'))
-                        .filter(function(b){return /hatch-agent-bubble-bg/.test(b.className||'');});
-                    var turn = bs.slice(Math.max(0, baseCnt));
-                    var picked = turn.length ? turn : bs.slice(-1);
-                    var turnTxt = picked.map(function(b){return (b.innerText||'').trim();})
-                        .filter(Boolean).join('\\n');
-                    var hasStop = !!(document.querySelector('[data-testid="hatch-composer-stop-button"]')
-                        || document.querySelector('button[aria-label*="Stop" i]')
-                        || document.querySelector('button[aria-label*="停止"]'));
-                    var tail = document.body ? (document.body.innerText||'').slice(-1200) : '';
-                    return JSON.stringify({cnt: bs.length, txt: turnTxt, stop: hasStop, tail: tail,
-                        path: location.pathname || '', href: location.href || ''});
-                })(%d)""" % max(0, int(base_agent_cnt)))
-                st = json.loads(st_raw) if st_raw else {}
-            except Exception:
-                st = {}
-            tail = st.get("tail") or ""
-            cur_cnt = int(st.get("cnt") or 0)
-            cur_txt = st.get("txt") or ""
-            has_stop = bool(st.get("stop"))
-            path = st.get("path") or ""
             seen_stop = seen_stop or has_stop
             state = (cur_cnt, cur_txt, len(atts), has_stop, path)
             if previous_state is None or state != previous_state:
@@ -2273,8 +2277,8 @@ class MuseEngine:
     )
 
     _MEDIA_SEGMENT_WORK_RE = re.compile(
-        r"(?:分段|分\s*[23两三]\s*段)[^。！？!?\n]{0,32}(?:生成|渲染|制作|拼接|合并|合成)|"
-        r"第\s*[1一2二3三]\s*段[^。！？!?\n]{0,28}(?:生成|渲染|已完成|已生成)[^。！？!?\n]{0,28}(?:正在|继续|接下来|第\s*[2二3三]\s*段|下一?段|拼接|合并)|"
+        r"(?:分段|分\s*[2-9两三四五六七八九十\d]+\s*段)[^。！？!?\n]{0,32}(?:生成|渲染|制作|拼接|合并|合成)|"
+        r"第\s*[1-9一二三四五六七八九十\d]+\s*段[^。！？!?\n]{0,28}(?:生成|渲染|已完成|已生成)[^。！？!?\n]{0,28}(?:正在|继续|接下来|第\s*[2-9二三四五六七八九十\d]+\s*段|下一?段|拼接|合并)|"
         r"(?:正在|继续|准备)[^。！？!?\n]{0,24}(?:用\s*ffmpeg\s*)?(?:无缝)?(?:拼接|合并|合成)(?:视频|分段|片段)",
         re.I,
     )
@@ -3083,7 +3087,7 @@ class MuseEngine:
                  timeout: int = 240, expires: dict | None = None, account_id: str | None = None,
                  on_progress=None, reference_image: str | None = None,
                  reference_images: list[str] | None = None,
-                 stop_event=None) -> dict:
+                 stop_event=None, expected_duration: int | None = None) -> dict:
         deadline = time.monotonic() + timeout
         self.ensure_page(cookies, expires, account_id=account_id)
         self.reset_thread(for_chat=False)
@@ -3094,13 +3098,15 @@ class MuseEngine:
             self._clear_attachments()
         try:
             return self._generate_attached(prompt, expect, deadline, on_progress,
-                                           stop_event, (upload or {}).get("hashes") or set())
+                                           stop_event, (upload or {}).get("hashes") or set(),
+                                           expected_duration=expected_duration)
         finally:
             if upload:
                 shutil.rmtree(upload["dir"], ignore_errors=True)
 
     def _generate_attached(self, prompt: str, expect: str, deadline: float,
-                           on_progress, stop_event, upload_hashes: set) -> dict:
+                           on_progress, stop_event, upload_hashes: set,
+                           expected_duration: int | None = None) -> dict:
         atts_before = self.attachments()
         baseline_sources = {a.get(k) for a in atts_before for k in ("src", "vSrc", "iSrc") if a.get(k)}
         base = atts_before[-1] if atts_before else {}
@@ -3134,7 +3140,8 @@ class MuseEngine:
             att = self._wait_attachment(
                 baseline_src, max(0, deadline - time.monotonic()), expect, on_progress=on_progress,
                 base_agent_cnt=base_agent_cnt, base_att_cnt=base_media_att_cnt,
-                stop_event=stop_event, baseline_sources=baseline_sources
+                stop_event=stop_event, baseline_sources=baseline_sources,
+                expected_duration=expected_duration,
             )
             if not att:
                 self._debug_dump("no-attachment")
@@ -3179,10 +3186,23 @@ class MuseEngine:
                     kind = "video" if ext in (".mp4", ".webm", ".mov") else "image"
                     if expect == "video" and kind != "video":
                         raise MuseGenerationError(f"期望生成视频，但提取成品类型为图片 ({ext})，拒绝以图片冒充视频交付")
-                    return {"path": dst, "filename": name, "size": len(data), "ext": ext, "mime": mime,
-                            "kind": kind,
-                            "via": "blob", "attachment": att.get("tid"),
-                            "w": out_w, "h": out_h}
+                    actual_dur = None
+                    if kind == "video":
+                        actual_dur = _webm_duration(data) if ext == ".webm" else _mp4_duration(data)
+                        if actual_dur is None and (att.get("dur") or 0) > 0:
+                            actual_dur = float(att["dur"])
+                        if actual_dur is not None:
+                            if expected_duration and actual_dur < expected_duration * 0.85:
+                                log.warning("视频成品实际时长 %.1fs 明显短于目标 %ds（via=blob）", actual_dur, expected_duration)
+                            else:
+                                log.info("视频成品实际时长 %.1fs（目标 %ss，via=blob）", actual_dur, expected_duration or "-")
+                    out = {"path": dst, "filename": name, "size": len(data), "ext": ext, "mime": mime,
+                           "kind": kind,
+                           "via": "blob", "attachment": att.get("tid"),
+                           "w": out_w, "h": out_h}
+                    if actual_dur is not None:
+                        out["duration"] = round(actual_dur, 2)
+                    return out
 
                 path = self._download_fallback(selected_src)
                 if not path:
@@ -3202,10 +3222,28 @@ class MuseEngine:
                 kind = "video" if ext in (".mp4", ".webm", ".mov") else "image"
                 if expect == "video" and kind != "video":
                     raise MuseGenerationError(f"期望生成视频，但下载成品类型为图片 ({ext})，拒绝以图片冒充视频交付")
-                return {"path": dst, "filename": name, "size": os.path.getsize(dst), "ext": ext, "mime": "",
-                        "kind": kind,
-                        "via": "download", "attachment": att.get("tid"),
-                        "w": att.get("w"), "h": att.get("h")}
+                actual_dur = None
+                if kind == "video":
+                    try:
+                        with open(dst, "rb") as vf:
+                            vdata = vf.read()
+                        actual_dur = _webm_duration(vdata) if ext == ".webm" else _mp4_duration(vdata)
+                    except Exception:  # noqa: BLE001
+                        actual_dur = None
+                    if actual_dur is None and (att.get("dur") or 0) > 0:
+                        actual_dur = float(att["dur"])
+                    if actual_dur is not None:
+                        if expected_duration and actual_dur < expected_duration * 0.85:
+                            log.warning("视频成品实际时长 %.1fs 明显短于目标 %ds（via=download）", actual_dur, expected_duration)
+                        else:
+                            log.info("视频成品实际时长 %.1fs（目标 %ss，via=download）", actual_dur, expected_duration or "-")
+                out = {"path": dst, "filename": name, "size": os.path.getsize(dst), "ext": ext, "mime": "",
+                       "kind": kind,
+                       "via": "download", "attachment": att.get("tid"),
+                       "w": att.get("w"), "h": att.get("h")}
+                if actual_dur is not None:
+                    out["duration"] = round(actual_dur, 2)
+                return out
             finally:
                 # 视频结果是从查看器里取的：无论成功失败都关掉查看器，
                 # 免得残留对话框里的旧视频被下一个任务当成结果。

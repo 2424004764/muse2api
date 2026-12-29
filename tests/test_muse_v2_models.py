@@ -32,11 +32,14 @@ def main():
             assert app.resolve_model(name) == want, (name, app.resolve_model(name))
         print("PASS: Muse Video 2 / Image 2 model ids and aliases")
 
-        # 2. duration 4–30 s
-        assert [app.video_seconds(x) for x in (None, 0, 2, 4, 10, 25, 30, 45)] == [6, 6, 4, 4, 10, 25, 30, 30]
+        # 2. duration 4–60 s
+        assert [app.video_seconds(x) for x in (None, 0, 2, 4, 10, 25, 30, 45, 60, 90)] == [
+            6, 6, 4, 4, 10, 25, 30, 45, 60, 60
+        ]
         assert "时长严格为 25 秒" in app.build_video_prompt(V(prompt="x", duration=25, aspect_ratio="9:16"))
-        assert "时长严格为 30 秒" in app.build_video_prompt(V(prompt="x", duration=60))
-        print("PASS: duration clamps to 4–30 seconds")
+        assert "时长严格为 60 秒" in app.build_video_prompt(V(prompt="x", duration=60))
+        assert "时长严格为 60 秒" in app.build_video_prompt(V(prompt="x", duration=90))
+        print("PASS: duration clamps to 4–60 seconds")
 
         # 3. six aspect ratios
         cases = {"21:9": "21:9", "16:9": "16:9", "4:3": "4:3", "1:1": "1:1", "3:4": "3:4", "9:16": "9:16",
@@ -87,30 +90,22 @@ def main():
         assert app.default_video_timeout(20, 420) == 600
         assert app.default_video_timeout(25, 420) == 840
         assert app.default_video_timeout(30, 420) == 840
+        assert app.default_video_timeout(60, 420) == 1200
+        assert app.default_video_timeout(60, 1500) == 1500
         assert app.default_video_timeout(10, 900) == 900
         assert "时长严格为 20 秒" in app.build_video_prompt(V(prompt="x", seconds=20))
-        print("PASS: duration-aware tiered video timeouts (420s / 600s / 840s)")
+        print("PASS: duration-aware tiered video timeouts (420s / 600s / 840s / 1200s)")
 
-        # 7. >20s Chinese speech triggers sandbox 10-15s segmentation + ffmpeg stitch instruction
-        zh_30_vo = app.build_video_prompt(V(
-            prompt='[镜头1｜0-5s] {品牌女声画外音用中文说：“下午茶怕买到放久发硬的糕点。”}\n[镜头6｜25-30s] {品牌女声画外音用中文说：“把热乎蓬松的咸甜带回家。”}',
-            duration=30, aspect_ratio="9:16"
-        ))
-        assert "长视频中文语音防乱码强制分段规范" in zh_30_vo and "15s+15s" in zh_30_vo
-        zh_15_vo = app.build_video_prompt(V(
-            prompt='[镜头1｜0-5s] {旁白说：“十五秒短片直出即可。”}', duration=15, aspect_ratio="9:16"
-        ))
-        assert "长视频中文语音防乱码强制分段规范" not in zh_15_vo
-        zh_30_mute = app.build_video_prompt(V(
-            prompt="【画面文字规则】画面里不要出现任何字幕、台词文字，台词只用声音说出来。\n航拍雪山云海日出延时摄影，全片无台词，画面中人物不出声，无说话口型，无对白",
-            duration=30, aspect_ratio="16:9"
-        ))
-        assert "长视频中文语音防乱码强制分段规范" not in zh_30_mute
-        en_30 = app.build_video_prompt(V(
-            prompt='Host says: "Welcome back to our 30 second product review!"', duration=30, aspect_ratio="16:9"
-        ))
-        assert "长视频中文语音防乱码强制分段规范" not in en_30
-        print("PASS: >20s Chinese speech sandbox segmentation rule (10-15s + ffmpeg stitch)")
+        # 7. strict single-shot duration rule (no segmentation, exact requested duration up to 60s)
+        vid_60 = app.build_video_prompt(V(prompt="60秒产品宣传片", duration=60, aspect_ratio="9:16"))
+        assert "时长铁律（最高优先级）" in vid_60
+        assert "一次性直出完整 60 秒视频" in vid_60
+        assert "严禁擅自拆分成多段拼接" in vid_60
+        assert "直出执行铁律" in vid_60
+        assert "ffprobe" not in vid_60
+        vid_30 = app.build_video_prompt(V(prompt="30秒宣传片", duration=30, aspect_ratio="9:16"))
+        assert "一次性直出完整 30 秒视频" in vid_30
+        print("PASS: strict single-shot duration rule without segmentation")
 
 
 if __name__ == "__main__":

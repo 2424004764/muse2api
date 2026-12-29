@@ -1153,7 +1153,7 @@ def parse_tool_calls(text: str) -> tuple[list[dict] | None, str]:
 
 
 # Muse Video 2：单段 4–30 秒，6 种画幅（官方 2026-12-16）
-VIDEO_MIN_SECONDS, VIDEO_MAX_SECONDS = 4, 120
+VIDEO_MIN_SECONDS, VIDEO_MAX_SECONDS = 4, 60
 VIDEO_RATIOS = {"21:9": 21 / 9, "16:9": 16 / 9, "4:3": 4 / 3, "1:1": 1.0, "3:4": 3 / 4, "9:16": 9 / 16}
 _RATIO_WORDS = {
     "9:16": ("9:16", "9/16", "portrait", "vertical", "竖屏"),
@@ -1188,7 +1188,7 @@ def video_ratio(aspect_ratio: str | None, size: str | None) -> str | None:
 
 
 def video_seconds(duration: int | None) -> int:
-    """时长收紧到 Muse Video 2 的 4–30 秒（不填默认 6 秒）。"""
+    """时长限制在 VIDEO_MIN_SECONDS–VIDEO_MAX_SECONDS（4–60 秒，不填默认 6 秒）。"""
     try:
         value = int(duration) if duration else 6
     except (TypeError, ValueError):
@@ -1197,18 +1197,21 @@ def video_seconds(duration: int | None) -> int:
 
 
 def default_video_timeout(duration: int | None, configured_timeout: int | None = None) -> int:
-    """按请求秒数动态分配单段视频生成时限（未显式传 req.timeout 时生效）：
+    """按请求秒数动态分配视频生成时限（未显式传 req.timeout 时生效）：
     - <=12s 短段：至少 420s（7 分钟），卡单快速换号；
     - 13~20s 中段：至少 600s（10 分钟）；
-    - 21~30s 长段：至少 840s（14 分钟），避免 30s + 多参考图在 7~10 分钟渲染冲线前被误杀。
+    - 21~30s 长段：至少 840s（14 分钟），避免 30s + 多参考图在 7~10 分钟渲染冲线前被误杀；
+    - >30s 超长拼接视频（如 60s–120s）：至少 1200s（20 分钟），为多段生成 + ffmpeg 拼接预留充足时间。
     若管理员在环境变量显式把 MUSE2API_VIDEO_TIMEOUT 设得更高，则取两者较大值。"""
     sec = video_seconds(duration)
     if sec <= 12:
         tier = 420
     elif sec <= 20:
         tier = 600
-    else:
+    elif sec <= 30:
         tier = 840
+    else:
+        tier = 1200
     base = int(configured_timeout or 0)
     return max(tier, base) if base > 420 else tier
 
@@ -1233,29 +1236,7 @@ def videos_first(refs: list[str], kinds: list[str]) -> tuple[list[str], list[str
     return [refs[i] for i in order], [kinds[i] for i in order]
 
 
-_CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
-_ZH_META_STRIP_RE = re.compile(
-    r"【画面文字规则】[^\n]*|"
-    r"台词只用声音说出来|"
-    r"(?:全片)?(?:无|没有|零|禁止|不要|不出现|不含)[^，,。；;！？!?\n]{0,14}(?:台词|对白|旁白|画外音|口播|人声|说话)",
-    re.I,
-)
-_ZH_SPEECH_CUE_RE = re.compile(
-    r"\{[^}\n]{0,80}(?:说|喊|道|问|答|念|讲|唱|叹|画外音|旁白)[：:]?\s*[^}]*[\u4e00-\u9fff][^}]*\}|"
-    r"(?:说|喊|道|问|讲|念|画外音|旁白|口播|台词|对白|配音)[：:]?\s*[“\"「][^”\"」\n]*[\u4e00-\u9fff][^”\"」\n]*[”\"」]|"
-    r"(?:口播|旁白|画外音|配音|念白|解说)(?:[：:\s]|用中文|女声|男声|说|讲|念)|"
-    r"用中文[^。！？!?\n]{0,24}(?:说|讲|念|喊|口播)",
-    re.I,
-)
 
-
-def _needs_chinese_speech_segmentation(user_prompt: str, dur: int) -> bool:
-    """Muse Video 2.0 单次直出 >20s 时后半段中文语音易出现音素粘连/抢跑复读（Lavf62 单次扩散），
-    需引导 Muse 助手走沙盒内 10–15s 分段生成 + ffmpeg 无缝拼接管线（Lavf63）。"""
-    if dur <= 20 or not user_prompt or not _CJK_CHAR_RE.search(user_prompt):
-        return False
-    cleaned = _ZH_META_STRIP_RE.sub(" ", user_prompt)
-    return bool(_ZH_SPEECH_CUE_RE.search(cleaned))
 
 
 def build_video_prompt(r: VideoRequest, kinds: list[str] | None = None) -> str:
@@ -1320,10 +1301,16 @@ def build_video_prompt(r: VideoRequest, kinds: list[str] | None = None) -> str:
     # 2026-12-13 起 muse 助手在会话没有 MuseGate 视频连接时会先问「要不要改用内置通道」，
     # 没人回答就一直不出片。这里直接给出授权，避免每次都卡在确认环节（引擎仍会自动点选项兜底）。
     parts.append(
+        f"时长铁律（最高优先级）：本片目标时长严格为 {dur} 秒，必须一次性直出完整 {dur} 秒视频！"
+        f"调用视频生成时请直接按 {dur} 秒生成，严禁自行缩短时长（严禁生成比 {dur} 秒短的 10 秒、30 秒、45 秒、50 秒等缩水版本），"
+        f"也严禁擅自拆分成多段拼接；若分镜或台词节奏偏松，请自然放慢镜头运动与留白填满完整 {dur} 秒，"
+        f"若台词偏密请自然微调语速，最终交付的成品视频实际播放时长必须严格等于 {dur} 秒"
+    )
+    parts.append(
         "通道要求：请直接使用 Muse 内置通道按上述 brief 立即生成并交付成品视频文件，"
         "无需再向我确认通道或 MuseGate 连接，也不要只记待生成清单；"
         "直出执行铁律：严禁在生成前停下来核对台词字速、首帧冲突或向我反问定版，严禁只输出修正版选项等我回复确认——"
-        "若个别镜头台词略密或参考图在中后段镜头出场，请自行按分镜剧本顺畅微调语速与画面衔接，必须直接生成并交付完整成品视频"
+        "若个别镜头台词略密或参考图在中后段镜头出场，请自行按分镜剧本顺畅微调语速与画面衔接，必须直接一次生成并交付完整成品视频"
     )
     if r.resolution:
         parts.append(f"画质规格：{r.resolution}")
@@ -1458,7 +1445,8 @@ def _run_generation(prompt: str, kind: str, timeout: int,
                     account_id: str | None = None, on_progress=None,
                     reference_image: str | None = None,
                     reference_images: list[str] | None = None,
-                    on_acquired=None, on_account=None, on_queue=None, on_error=None) -> tuple[dict, str | None]:
+                    on_acquired=None, on_account=None, on_queue=None, on_error=None,
+                    expected_duration: int | None = None) -> tuple[dict, str | None]:
     store.release_expired_disabled_accounts()
     if not any(a.get("enabled", True) and a.get("cookies") for a in store.accounts):
         raise MuseGenerationError("没有可用的生成账号，请检查账号池")
@@ -1474,13 +1462,15 @@ def _run_generation(prompt: str, kind: str, timeout: int,
         # Both slots now belong to the two parallel attempts, which release them.
         return _run_generation_hedged(prompt, kind, timeout, on_progress, reference_image,
                                       reference_images, on_acquired, on_account, on_queue,
-                                      on_error, queued, queue_timeout)
+                                      on_error, queued, queue_timeout,
+                                      expected_duration=expected_duration)
     try:
         return _run_generation_locked(prompt, kind, timeout, account_id,
                                       on_progress, reference_image, reference_images,
                                       on_acquired=on_acquired, on_account=on_account,
                                       on_queue=on_queue, on_error=on_error,
-                                      queued=queued, queue_timeout=queue_timeout)
+                                      queued=queued, queue_timeout=queue_timeout,
+                                      expected_duration=expected_duration)
     finally:
         GEN_LOCK.release()
 
@@ -1507,7 +1497,8 @@ def _hedge_error(errors: list[BaseException]) -> BaseException:
 
 
 def _run_generation_hedged(prompt, kind, timeout, on_progress, reference_image, reference_images,
-                           on_acquired, on_account, on_queue, on_error, queued, queue_timeout):
+                           on_acquired, on_account, on_queue, on_error, queued, queue_timeout,
+                           expected_duration: int | None = None):
     """Run one video on two accounts at once; the first delivered video wins.
 
     The caller already holds two GEN_LOCK slots; each branch releases one.
@@ -1540,7 +1531,8 @@ def _run_generation_hedged(prompt, kind, timeout, on_progress, reference_image, 
                 on_queue=on_queue if index == 0 else None,
                 on_error=on_error, queued=queued if index == 0 else 0.0,
                 queue_timeout=queue_timeout if index == 0 else VIDEO_HEDGE_LEASE_TIMEOUT,
-                stop_event=stops[index])
+                stop_event=stops[index],
+                expected_duration=expected_duration)
             results.put((index, True, res))
         except BaseException as exc:  # noqa: BLE001 - reported to the waiting caller
             results.put((index, False, exc))
@@ -1569,7 +1561,8 @@ def _run_generation_locked(prompt: str, kind: str, timeout: int,
                     reference_images: list[str] | None = None,
                     deadline=None, on_acquired=None, on_account=None,
                     on_queue=None, on_error=None, queued=0.0, queue_timeout=None,
-                    stop_event: threading.Event | None = None) -> tuple[dict, str | None]:
+                    stop_event: threading.Event | None = None,
+                    expected_duration: int | None = None) -> tuple[dict, str | None]:
     def cancelled() -> bool:
         return stop_event is not None and stop_event.is_set()
 
@@ -1685,6 +1678,8 @@ def _run_generation_locked(prompt: str, kind: str, timeout: int,
                     engine_kwargs["reference_images"] = refs
                 if stop_event is not None:
                     engine_kwargs["stop_event"] = stop_event
+                if expected_duration is not None and kind == "video":
+                    engine_kwargs["expected_duration"] = expected_duration
                 res = engine.generate(cur_acc["cookies"], prompt, expect=kind,
                                       timeout=remaining, expires=cur_acc.get("cookies_exp"),
                                       account_id=cur_acc["id"], on_progress=on_progress,
@@ -2098,6 +2093,7 @@ async def create_video(req: VideoRequest, _=Depends(auth)):
 
     prompt = build_video_prompt(req, kinds)
     req_dur = req.duration if req.duration is not None else req.seconds
+    target_dur = video_seconds(req_dur)
     timeout = req.timeout or default_video_timeout(req_dur, CFG.video_timeout)
     task = store.create_task("video", req.prompt)
     store.update_task(task["id"], api_prompt=prompt, queue_elapsed=0.0)
@@ -2115,15 +2111,19 @@ async def create_video(req: VideoRequest, _=Depends(auth)):
             res, acc_id = _run_generation(prompt, "video", timeout, account_id=req.account_id,
                                           on_progress=prog_cb,
                                           reference_images=ref_images, on_acquired=_on_acquired, on_account=timing.account,
-                on_queue=timing.queued, on_error=timing.error)
+                on_queue=timing.queued, on_error=timing.error,
+                expected_duration=target_dur)
             vurl = media_url(res["filename"])
+            result_obj = {"url": vurl,
+                          "filename": res["filename"],
+                          "bytes": res["size"], "kind": res["kind"]}
+            if res.get("duration") is not None:
+                result_obj["duration"] = res["duration"]
             store.update_task(task["id"], status="completed", progress=100, account=acc_id,
                               **timing.finish(),
                               video_completed_at=res.get("video_completed_at"), url=vurl,
                               video={"url": vurl},
-                              result={"url": vurl,
-                                      "filename": res["filename"],
-                                      "bytes": res["size"], "kind": res["kind"]})
+                              result=result_obj)
         except Exception as exc:  # noqa: BLE001
             store.update_task(task["id"], status="failed",
                               **timing.finish(), error=str(exc))
