@@ -2074,7 +2074,7 @@ class MuseEngine:
         var s=v.currentSrc||v.src||'';
         if(!s||stale.indexOf(s)!==-1) return;
         // 只认查看器对话框里的视频：聊天缩略图和侧栏历史预览里的 <video> 都不算
-        if(!v.closest('[role=dialog],[aria-modal=true]')) return;
+        if(!v.closest('[role=dialog],[aria-modal=true],[data-hatch-media-lightbox]')) return;
         if(!(v.videoWidth>0)||!(v.videoHeight>0)) return;
         if(!(v.duration>0)||!isFinite(v.duration)) return;
         var area=v.videoWidth*v.videoHeight;
@@ -2084,7 +2084,7 @@ class MuseEngine:
     })(%s)"""
     _DIALOG_VIDEO_SRCS_JS = (
         "JSON.stringify([].slice.call(document.querySelectorAll("
-        "'[role=dialog] video,[aria-modal=true] video')).map(function(v){"
+        "'[role=dialog] video,[aria-modal=true] video,[data-hatch-media-lightbox] video')).map(function(v){"
         "return v.currentSrc||v.src||'';}))"
     )
 
@@ -3115,6 +3115,75 @@ class MuseEngine:
     def _attach_image(self, image_data: str):
         """Backward-compatible single-reference wrapper."""
         self._attach_images([image_data])
+
+    # 1x1 透明 PNG（用于零额度 DOM 契约巡检，只挂载校验后立即移除，不点发送）
+    _SELFTEST_PNG_DATA_URL = (
+        "data:image/png;base64,"
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+    )
+
+    def dom_selftest(self, cookies: dict, expires: dict | None = None,
+                     account_id: str | None = None) -> dict:
+        """零额度 Muse 页面 DOM 契约自检：校验输入框、上传控件、1x1 测试图挂载与移除，不点击发送。"""
+        t0 = time.monotonic()
+        checks: list[dict] = []
+        upload = None
+        try:
+            self.ensure_page(cookies, expires, account_id=account_id)
+            self.reset_thread(for_chat=False)
+            checks.append({"name": "页面与会话就绪", "status": "ok", "detail": "已进入 muse.ai 新会话"})
+
+            has_ta = bool(self.page.js(
+                "(function(){var t=document.querySelector('textarea');"
+                "return !!(t && !t.disabled && t.getClientRects().length);})()"
+            ))
+            if not has_ta:
+                checks.append({"name": "输入框 (textarea)", "status": "fail", "detail": "未找到可见的输入框"})
+                raise MuseGenerationError("未找到可见的输入框 (textarea)")
+            checks.append({"name": "输入框 (textarea)", "status": "ok", "detail": "输入框正常可见"})
+
+            has_input = bool(self.page.js("!!(" + self._FILE_INPUT_JS + ")"))
+            if not has_input:
+                checks.append({"name": "上传控件 (input[file])", "status": "fail", "detail": "未找到文件上传控件"})
+                raise MuseGenerationError("未找到文件上传控件 (input[type=file])")
+            checks.append({"name": "上传控件 (input[file])", "status": "ok", "detail": "已命中文件上传控件"})
+
+            upload = self._attach_images([self._SELFTEST_PNG_DATA_URL])
+            checks.append({"name": "参考图挂载确认", "status": "ok", "detail": "1×1 测试图挂载并确认成功 (1/1)"})
+
+            self._clear_attachments()
+            remain = int(self.page.js(self._ATTACHED_COUNT_JS) or 0)
+            if remain != 0:
+                checks.append({"name": "附件清理", "status": "warn", "detail": f"清理后仍检测到 {remain} 个附件"})
+            else:
+                checks.append({"name": "附件清理", "status": "ok", "detail": "测试附件已自动移除（未发送，0 额度消耗）"})
+
+            return {
+                "ok": True,
+                "summary": "Muse 页面核心 DOM 契约正常（0 额度消耗）",
+                "checks": checks,
+                "elapsed_ms": int((time.monotonic() - t0) * 1000),
+            }
+        except Exception as exc:  # noqa: BLE001
+            err = str(exc) or type(exc).__name__
+            if not any(c.get("status") == "fail" for c in checks):
+                checks.append({"name": "DOM 契约校验", "status": "fail", "detail": err})
+            return {
+                "ok": False,
+                "error": err,
+                "summary": f"Muse 页面巡检失败：{err}",
+                "checks": checks,
+                "elapsed_ms": int((time.monotonic() - t0) * 1000),
+            }
+        finally:
+            try:
+                if self.page:
+                    self._clear_attachments()
+            except Exception:  # noqa: BLE001
+                pass
+            if upload:
+                shutil.rmtree(upload["dir"], ignore_errors=True)
+
     # ---------------- 主流程 ----------------
     def generate(self, cookies: dict, prompt: str, expect: str = "image",
                  timeout: int = 240, expires: dict | None = None, account_id: str | None = None,

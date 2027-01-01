@@ -286,6 +286,257 @@ GEN_LOCK = ConcurrencyLock(limit=CFG.max_concurrency)
 ACCOUNT_POOL = AccountPoolManager(store)
 IMAGE_TASK_LOCK = threading.Lock()
 QUEUE_POLICY = QueuePolicy(os.path.join(CFG.data_dir, "generation-queue.json"))
+
+
+class DomPatrolSettings(BaseModel):
+    enabled: bool = False
+    interval_minutes: int = Field(30, ge=5, le=1440)
+    feishu_webhook: str = ""
+    node_name: str = ""
+
+
+class DomPatrolManager:
+    """Muse 页面零额度 DOM 契约定时巡检与飞书告警（持久化到 data/dom-patrol.json）。"""
+
+    _REMIND_INTERVAL = 4 * 3600  # 持续故障时每 4 小时最多复提醒一次，避免刷屏
+
+    def __init__(self, path: str):
+        self.path = path
+        self._lock = threading.Lock()
+        self._cfg = {
+            "enabled": False,
+            "interval_minutes": 30,
+            "feishu_webhook": "",
+            "node_name": "",
+        }
+        self._state = {
+            "running": False,
+            "last_run_at": 0,
+            "last_ok": None,
+            "last_summary": "",
+            "last_error": "",
+            "last_checks": [],
+            "last_elapsed_ms": 0,
+            "consecutive_failures": 0,
+            "last_alert_at": 0,
+            "alerting": False,
+        }
+        self._load()
+
+    def _load(self):
+        try:
+            if os.path.isfile(self.path):
+                with open(self.path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    self._cfg["enabled"] = bool(data.get("enabled", False))
+                    iv = int(data.get("interval_minutes") or 30)
+                    self._cfg["interval_minutes"] = max(5, min(1440, iv))
+                    self._cfg["feishu_webhook"] = str(data.get("feishu_webhook") or "").strip()
+                    self._cfg["node_name"] = str(data.get("node_name") or "").strip()[:64]
+        except Exception as exc:  # noqa: BLE001
+            log.warning("读取 DOM 巡检配置失败，使用默认值: %s", exc)
+
+    def _persist(self):
+        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self._cfg, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, self.path)
+
+    def node_label(self) -> str:
+        import socket
+        with self._lock:
+            custom = self._cfg.get("node_name") or ""
+        return custom or socket.gethostname()
+
+    def save(self, req: DomPatrolSettings) -> dict:
+        url = (req.feishu_webhook or "").strip()
+        if url and not (url.startswith("https://") or url.startswith("http://")):
+            raise ValueError("飞书 Webhook 地址必须以 https:// 或 http:// 开头")
+        with self._lock:
+            self._cfg = {
+                "enabled": bool(req.enabled),
+                "interval_minutes": max(5, min(1440, int(req.interval_minutes))),
+                "feishu_webhook": url,
+                "node_name": (req.node_name or "").strip()[:64],
+            }
+            self._persist()
+        return self.status()
+
+    def status(self) -> dict:
+        import socket
+        with self._lock:
+            return {
+                **self._cfg,
+                "resolved_node": self._cfg.get("node_name") or socket.gethostname(),
+                **self._state,
+                "last_checks": list(self._state["last_checks"]),
+            }
+
+    def due(self) -> bool:
+        with self._lock:
+            if not self._cfg["enabled"] or self._state["running"]:
+                return False
+            interval = max(300, int(self._cfg["interval_minutes"]) * 60)
+            return (time.time() - float(self._state["last_run_at"] or 0)) >= interval
+
+    def begin(self) -> bool:
+        with self._lock:
+            if self._state["running"]:
+                return False
+            self._state["running"] = True
+            return True
+
+    def finish(self, result: dict) -> tuple[str | None, str]:
+        """更新状态并返回 (alert_kind, webhook_url)，alert_kind 为 'fail' / 'recover' / None。"""
+        now = int(time.time())
+        ok = bool(result.get("ok"))
+        alert_kind: str | None = None
+        with self._lock:
+            self._state["running"] = False
+            self._state["last_run_at"] = now
+            self._state["last_ok"] = ok
+            self._state["last_summary"] = str(result.get("summary") or "")
+            self._state["last_error"] = "" if ok else str(result.get("error") or result.get("summary") or "")
+            self._state["last_checks"] = list(result.get("checks") or [])
+            self._state["last_elapsed_ms"] = int(result.get("elapsed_ms") or 0)
+            webhook = self._cfg.get("feishu_webhook") or ""
+            if ok:
+                was_alerting = bool(self._state["alerting"])
+                self._state["consecutive_failures"] = 0
+                self._state["alerting"] = False
+                if was_alerting and webhook:
+                    alert_kind = "recover"
+                    self._state["last_alert_at"] = now
+            else:
+                self._state["consecutive_failures"] = int(self._state["consecutive_failures"]) + 1
+                if webhook and (
+                    not self._state["alerting"]
+                    or (now - int(self._state["last_alert_at"] or 0)) >= self._REMIND_INTERVAL
+                ):
+                    alert_kind = "fail"
+                    self._state["alerting"] = True
+                    self._state["last_alert_at"] = now
+        return alert_kind, webhook
+
+
+DOM_PATROL = DomPatrolManager(os.path.join(CFG.data_dir, "dom-patrol.json"))
+
+
+def _send_feishu_webhook(url: str, text: str, timeout: float = 10.0) -> tuple[bool, str]:
+    import urllib.request
+    if not url or not (url.startswith("https://") or url.startswith("http://")):
+        return False, "未配置有效的飞书 Webhook 地址"
+    payload = json.dumps({"msg_type": "text", "content": {"text": text}}, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=payload,
+        headers={"Content-Type": "application/json; charset=utf-8"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+        try:
+            obj = json.loads(body)
+        except Exception:  # noqa: BLE001
+            obj = {}
+        code = obj.get("code", obj.get("StatusCode", 0))
+        if int(code) != 0:
+            return False, f"飞书返回错误({code}): {obj.get('msg') or obj.get('StatusMessage') or body[:160]}"
+        return True, "ok"
+    except Exception as exc:  # noqa: BLE001
+        return False, f"飞书推送失败: {exc}"
+
+
+def _run_dom_patrol(trigger: str = "auto") -> dict:
+    """执行一次零额度 Muse 页面 DOM 契约巡检；自动巡检遇到业务占用时直接跳过，不影响正常任务。"""
+    if not DOM_PATROL.begin():
+        return {"ok": False, "skipped": True, "summary": "巡检正在进行中，请稍候"}
+    lock_acquired = False
+    acc = None
+    try:
+        if trigger == "auto":
+            lock_acquired = GEN_LOCK.acquire(blocking=False)
+        else:
+            lock_acquired = GEN_LOCK.acquire(timeout=5.0)
+        if not lock_acquired:
+            with DOM_PATROL._lock:
+                DOM_PATROL._state["running"] = False
+            return {"ok": True, "skipped": True, "summary": "当前有生成任务在运行，已跳过本轮巡检（不抢占业务）"}
+
+        try:
+            acc = ACCOUNT_POOL.acquire(rotate=True, timeout=3.0)
+        except Exception as exc:  # noqa: BLE001
+            res = {
+                "ok": False,
+                "error": f"暂无可用账号执行巡检: {exc}",
+                "summary": f"暂无可用账号执行巡检: {exc}",
+                "checks": [{"name": "账号池可用性", "status": "fail", "detail": str(exc)}],
+                "elapsed_ms": 0,
+            }
+            alert_kind, webhook = DOM_PATROL.finish(res)
+            if alert_kind == "fail" and webhook:
+                _notify_dom_patrol_feishu(alert_kind, webhook, res)
+            return res
+
+        _bind_account_proxy(acc)
+        engine.start()
+        res = engine.dom_selftest(acc["cookies"], expires=acc.get("cookies_exp"), account_id=acc["id"])
+        alert_kind, webhook = DOM_PATROL.finish(res)
+        if alert_kind and webhook:
+            _notify_dom_patrol_feishu(alert_kind, webhook, res)
+        return res
+    except Exception as exc:  # noqa: BLE001
+        res = {
+            "ok": False,
+            "error": str(exc),
+            "summary": f"巡检执行异常：{exc}",
+            "checks": [{"name": "巡检执行", "status": "fail", "detail": str(exc)}],
+            "elapsed_ms": 0,
+        }
+        alert_kind, webhook = DOM_PATROL.finish(res)
+        if alert_kind == "fail" and webhook:
+            _notify_dom_patrol_feishu(alert_kind, webhook, res)
+        return res
+    finally:
+        if acc:
+            try:
+                engine.close_current_page()
+            except Exception:  # noqa: BLE001
+                pass
+            _clear_account_proxy()
+            ACCOUNT_POOL.release(acc.get("id"))
+        if lock_acquired:
+            GEN_LOCK.release()
+
+
+def _notify_dom_patrol_feishu(alert_kind: str, webhook: str, res: dict):
+    node = DOM_PATROL.node_label()
+    ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+    if alert_kind == "recover":
+        text = (
+            f"[Muse2API 巡检哨兵] ✅ 巡检已恢复正常\n"
+            f"节点：{node}\n"
+            f"时间：{ts}\n"
+            f"结果：{res.get('summary') or '页面核心 DOM 契约正常'}（耗时 {res.get('elapsed_ms', 0)}ms）"
+        )
+    else:
+        st = DOM_PATROL.status()
+        fails = st.get("consecutive_failures") or 1
+        err = res.get("error") or res.get("summary") or "未知错误"
+        text = (
+            f"[Muse2API 巡检哨兵] 🚨 Muse 页面巡检异常（连续失败 {fails} 次）\n"
+            f"节点：{node}\n"
+            f"时间：{ts}\n"
+            f"异常：{err}\n"
+            f"建议：请检查 muse.ai 是否前端改版或该节点代理/账号状态。"
+        )
+    ok, msg = _send_feishu_webhook(webhook, text)
+    if not ok:
+        log.warning("【DOM巡检】飞书告警发送失败: %s", msg)
+    else:
+        log.info("【DOM巡检】已发送飞书通知 (%s, node=%s)", alert_kind, node)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -2735,6 +2986,37 @@ def save_generation_queue(req: QueueSettings, _=Depends(auth)):
     QUEUE_POLICY.save(req)
     return QUEUE_POLICY.settings()
 
+
+@app.get("/admin/dom-patrol")
+def get_dom_patrol(_=Depends(auth)):
+    return DOM_PATROL.status()
+
+
+@app.put("/admin/dom-patrol")
+def save_dom_patrol(req: DomPatrolSettings, _=Depends(auth)):
+    try:
+        return DOM_PATROL.save(req)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/admin/dom-patrol/run")
+async def run_dom_patrol_now(_=Depends(auth)):
+    res = await asyncio.to_thread(_run_dom_patrol, "manual")
+    return {**res, "patrol": DOM_PATROL.status()}
+
+
+@app.post("/admin/dom-patrol/test-webhook")
+async def test_dom_patrol_webhook(body: dict = Body(default={}), _=Depends(auth)):
+    url = str((body or {}).get("feishu_webhook") or "").strip() or DOM_PATROL.status().get("feishu_webhook", "")
+    node = str((body or {}).get("node_name") or "").strip() or DOM_PATROL.node_label()
+    ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+    text = f"[Muse2API 巡检哨兵] 测试通知成功\n节点：{node}\n时间：{ts}\n后续将用于 Muse 页面零额度 DOM 契约巡检告警。"
+    ok, msg = await asyncio.to_thread(_send_feishu_webhook, url, text)
+    if not ok:
+        raise HTTPException(400, msg)
+    return {"ok": True, "message": "测试消息已发送到飞书群"}
+
 @app.get("/v1/media/{name}/thumbnail")
 def get_media_thumbnail(name: str):
     try:
@@ -2764,6 +3046,7 @@ def admin_status(_=Depends(auth)):
         "accounts": store.list_accounts(),
         "stats": store.stats(),
         "generation_queue": QUEUE_POLICY.settings(),
+        "dom_patrol": DOM_PATROL.status(),
         "tasks": store.list_tasks(20),
         "media_count": sum(
             1 for name in os.listdir(CFG.media_dir)
@@ -4313,6 +4596,21 @@ async def _startup():
     _init_api_key()
     asyncio.create_task(_keepalive_loop())
     asyncio.create_task(_browser_reaper_loop())
+    asyncio.create_task(_dom_patrol_loop())
+
+
+async def _dom_patrol_loop():
+    """后台空闲定时巡检：仅在网页端打开开关且无业务占用时运行。"""
+    await asyncio.sleep(20)
+    while True:
+        await asyncio.sleep(15)
+        try:
+            if DOM_PATROL.due():
+                res = await asyncio.to_thread(_run_dom_patrol, "auto")
+                if not res.get("skipped"):
+                    log.info("【DOM巡检】定时巡检完成: ok=%s, summary=%s", res.get("ok"), res.get("summary"))
+        except Exception as exc:  # noqa: BLE001
+            log.debug("【DOM巡检】循环异常: %s", exc)
 
 
 @app.on_event("shutdown")

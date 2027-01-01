@@ -87,4 +87,56 @@
         </table>
       </div>
     </div>
+
+    <div class="card" id="domPatrolPanel" style="margin-top:16px">
+      <div class="card-bar">
+        <div class="card-bar-left">
+          <h3 style="margin:0">
+            <svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            Muse 页面定时巡检与飞书告警
+          </h3>
+          <span class="badge mute" id="domPatrolBadge" style="font-size:11px">未开启</span>
+        </div>
+        <div class="card-bar-right" style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="ghost" id="btnDomPatrolTest" type="button" onclick="testDomPatrolWebhook()">测试飞书通知</button>
+          <button class="primary" id="btnDomPatrolRun" type="button" onclick="runDomPatrolNow()">立即巡检（0 额度）</button>
+        </div>
+      </div>
+      <div class="hint" id="domPatrolSummary">空闲时定时打开 muse.ai 校验输入框、上传控件与 1×1 测试图挂载后自动移除（不点发送、0 额度消耗，有任务运行时自动跳过）。多服务器集群建议仅在 1 台主节点开启开关。</div>
+      <form id="domPatrolForm" onsubmit="event.preventDefault();saveDomPatrol()">
+        <div class="field-stack">
+          <div style="display:flex;align-items:center;gap:10px;padding:6px 0">
+            <input id="domPatrolEnabled" type="checkbox" style="width:18px;height:18px;accent-color:var(--accent);cursor:pointer">
+            <label for="domPatrolEnabled" style="margin:0;cursor:pointer;font-weight:600">开启本节点后台定时巡检</label>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">
+            <div>
+              <label for="domPatrolInterval">巡检间隔（分钟，5–1440）</label>
+              <input id="domPatrolInterval" type="number" min="5" max="1440" required value="30">
+            </div>
+            <div>
+              <label for="domPatrolNode">节点名称（选填，用于多机区分）</label>
+              <input id="domPatrolNode" type="text" maxlength="64" placeholder="留空自动使用服务器主机名">
+            </div>
+          </div>
+          <div>
+            <label for="domPatrolWebhook">飞书机器人 Webhook 地址</label>
+            <input id="domPatrolWebhook" type="text" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/...">
+          </div>
+          <div>
+            <button id="domPatrolSave" type="submit">保存巡检设置</button>
+          </div>
+        </div>
+      </form>
+      <div class="tblwrap" id="domPatrolWrap" style="display:none;margin-top:12px">
+        <table>
+          <thead><tr>
+            <th style="width:92px">状态</th>
+            <th style="width:210px">检查项</th>
+            <th>检测结果</th>
+          </tr></thead>
+          <tbody id="domPatrolBody"></tbody>
+        </table>
+      </div>
+    </div>
   </section>

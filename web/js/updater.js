@@ -173,6 +173,116 @@ async function runSelfCheck() {
     if (btn) { btn.disabled = false; btn.textContent = '重新自检'; }
   }
 }
+
+let domPatrolLoaded = false;
+function renderDomPatrol(st) {
+  if (!st || !$('domPatrolPanel')) return;
+  if (!domPatrolLoaded) {
+    $('domPatrolEnabled').checked = !!st.enabled;
+    $('domPatrolInterval').value = st.interval_minutes || 30;
+    $('domPatrolNode').value = st.node_name || '';
+    $('domPatrolWebhook').value = st.feishu_webhook || '';
+    domPatrolLoaded = true;
+  }
+  const badge = $('domPatrolBadge');
+  const summary = $('domPatrolSummary');
+  if (badge) {
+    if (st.running) {
+      badge.className = 'badge info';
+      badge.textContent = '巡检中…';
+    } else if (!st.enabled && st.last_ok === null) {
+      badge.className = 'badge mute';
+      badge.textContent = '未开启';
+    } else if (st.last_ok === true) {
+      badge.className = 'badge ok';
+      badge.textContent = (st.enabled ? '运行中 · ' : '已关闭 · ') + '最近正常';
+    } else if (st.last_ok === false) {
+      badge.className = 'badge bad';
+      badge.textContent = `异常 · 连续失败 ${st.consecutive_failures || 1} 次`;
+    } else {
+      badge.className = 'badge info';
+      badge.textContent = `已开启 · 每 ${st.interval_minutes || 30} 分钟`;
+    }
+  }
+  if (summary && st.last_run_at) {
+    const dt = new Date(st.last_run_at * 1000).toLocaleString();
+    summary.textContent = `节点：${st.resolved_node || '-'} · 上次巡检：${dt} · ${st.last_summary || ''}${st.last_elapsed_ms ? ' (' + st.last_elapsed_ms + 'ms)' : ''}`;
+  }
+  const wrap = $('domPatrolWrap');
+  const body = $('domPatrolBody');
+  const checks = st.last_checks || [];
+  if (body && checks.length) {
+    const itemMap = { ok: ['ok', '通过'], warn: ['warn', '告警'], fail: ['bad', '失败'], skip: ['mute', '跳过'] };
+    body.innerHTML = checks.map(c => {
+      const [cls, label] = itemMap[c.status] || ['mute', c.status];
+      return `<tr><td><span class="badge ${cls}">${label}</span></td><td><b>${esc(c.name)}</b></td><td class="mono" style="color:var(--text);white-space:normal">${esc(c.detail)}</td></tr>`;
+    }).join('');
+    if (wrap) wrap.style.display = '';
+  }
+}
+
+async function saveDomPatrol() {
+  if (!$('domPatrolForm').reportValidity()) return;
+  const btn = $('domPatrolSave');
+  btn.disabled = true;
+  try {
+    const st = await api('/admin/dom-patrol', {
+      method: 'PUT',
+      body: JSON.stringify({
+        enabled: !!$('domPatrolEnabled').checked,
+        interval_minutes: Number($('domPatrolInterval').value) || 30,
+        node_name: $('domPatrolNode').value.trim(),
+        feishu_webhook: $('domPatrolWebhook').value.trim(),
+      }),
+    });
+    domPatrolLoaded = false;
+    renderDomPatrol(st);
+    toast(st.enabled ? '巡检设置已保存并开启' : '巡检设置已保存（已关闭）', 'ok');
+  } catch (e) {
+    toast('保存失败：' + e.message, 'bad');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function runDomPatrolNow() {
+  const btn = $('btnDomPatrolRun');
+  const badge = $('domPatrolBadge');
+  if (btn) { btn.disabled = true; btn.textContent = '巡检中…'; }
+  if (badge) { badge.className = 'badge info'; badge.textContent = '巡检中…'; }
+  try {
+    const r = await api('/admin/dom-patrol/run', { method: 'POST' });
+    if (r.patrol) renderDomPatrol(r.patrol);
+    if (r.skipped) {
+      toast(r.summary || '当前有任务运行，已跳过巡检', 'warn');
+    } else {
+      toast(r.ok ? 'Muse 页面巡检通过（0 额度消耗）' : ('Muse 页面巡检异常：' + (r.error || r.summary || '')), r.ok ? 'ok' : 'bad');
+    }
+  } catch (e) {
+    toast('巡检请求失败：' + e.message, 'bad');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '立即巡检（0 额度）'; }
+  }
+}
+
+async function testDomPatrolWebhook() {
+  const btn = $('btnDomPatrolTest');
+  if (btn) { btn.disabled = true; btn.textContent = '发送中…'; }
+  try {
+    await api('/admin/dom-patrol/test-webhook', {
+      method: 'POST',
+      body: JSON.stringify({
+        feishu_webhook: $('domPatrolWebhook').value.trim(),
+        node_name: $('domPatrolNode').value.trim(),
+      }),
+    });
+    toast('飞书测试消息发送成功，请查看群聊', 'ok');
+  } catch (e) {
+    toast('飞书测试失败：' + e.message, 'bad');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '测试飞书通知'; }
+  }
+}
 function taskDuration(task) {
   if (task.total_elapsed == null && task.queue_elapsed == null) return task.elapsed ? `${task.elapsed}s` : '—';
   const total = task.total_elapsed ?? Math.max(0, Date.now()/1000 - task.created_at);
@@ -187,6 +297,7 @@ async function loadStatus(){
   try{
     const d = await api('/admin/status');
     renderGenerationQueue(d.generation_queue, d.config);
+    renderDomPatrol(d.dom_patrol);
     $('pSvc').className = 'pill on';
     $('pSvc').innerHTML = '<span class="led"></span>服务 <b>正常</b>';
     $('pBr').className = 'pill ' + (d.browser_running ? 'on' : 'off');
