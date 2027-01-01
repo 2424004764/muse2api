@@ -2861,7 +2861,10 @@ class MuseEngine:
         try:
             self.page.js(
                 "(function(){"
-                "var btns=Array.from(document.querySelectorAll('button[aria-label]')).filter(function(b){"
+                "var bubble='[class*=chat-user-bubble], [class*=\"group/msg\"], [class*=hatch-chat-groupable-bubble]';"
+                "var btns=Array.from(document.querySelectorAll('button[data-pel-click=\"chat_remove_attachment_click\"], button[aria-label]')).filter(function(b){"
+                "if(b.closest(bubble)) return false;"
+                "if((b.getAttribute('data-pel-click')||'')==='chat_remove_attachment_click') return true;"
                 "var al=b.getAttribute('aria-label')||'';"
                 "return /remove\\s*attachment|移除附件|删除附件|移除|删除/i.test(al);"
                 "});"
@@ -2873,20 +2876,29 @@ class MuseEngine:
         except Exception:
             pass
 
-    # 新版 muse 页面已没有 hatch-composer-placeholder-overlay，也不包 <form>：
-    # 输入框所在容器是 textarea 往上第二层，附件的「Remove attachment」按钮在那里。
-    # 旧结构（overlay / form）优先，新结构从 textarea 逐级向上找最近的一层。
+    # 新版 muse 页面附件预览条与输入框容器并列在同一外层 div 下（层级可能超过 4 层），
+    # 不能只停在 legacy 节点或仅向上找 4 层，需逐级向上扩展覆盖完整 composer 容器。
     _COMPOSER_ROOTS_JS = """
         function __composerRoots(){
+            var out = [], seen = new Set();
+            function add(el){
+                if (el && el !== document.body && el !== document.documentElement && !seen.has(el)) {
+                    seen.add(el);
+                    out.push(el);
+                }
+            }
             var ov = document.querySelector('[data-testid="hatch-composer-placeholder-overlay"]');
-            var legacy = ov ? (ov.closest('form') || ov.parentElement.parentElement.parentElement) : null;
-            if (legacy) return [legacy];
+            if (ov) {
+                add(ov.closest('form'));
+                var p = ov.parentElement;
+                for (var j = 0; j < 6 && p && p !== document.body; j++) { add(p); p = p.parentElement; }
+            }
             var ta = document.querySelector('textarea');
-            if (!ta) return [];
-            var form = ta.closest('form');
-            if (form) return [form];
-            var out = [], el = ta.parentElement;
-            for (var i = 0; i < 4 && el && el !== document.body; i++) { out.push(el); el = el.parentElement; }
+            if (ta) {
+                add(ta.closest('form'));
+                var el = ta.parentElement;
+                for (var i = 0; i < 8 && el && el !== document.body; i++) { add(el); el = el.parentElement; }
+            }
             return out;
         }
     """
@@ -2898,20 +2910,25 @@ class MuseEngine:
             var hit = inputs.find(function(x){ return r.contains(x); });
             if (hit) return hit;
         }
-        return null;
+        return inputs[0] || null;
     })()"""
 
     _ATTACHED_COUNT_JS = "(function(){" + _COMPOSER_ROOTS_JS + """
         var rx = /remove\\s*attachment|移除附件|删除附件/i;
         var bubble = '[class*=chat-user-bubble], [class*="group/msg"], [class*=hatch-chat-groupable-bubble]';
+        function isRemoveBtn(b){
+            if (!b || b.closest(bubble)) return false;
+            if ((b.getAttribute('data-pel-click') || '') === 'chat_remove_attachment_click') return true;
+            return rx.test(b.getAttribute('aria-label') || '');
+        }
         var roots = __composerRoots();
         for (var r of roots) {
-            var n = Array.from(r.querySelectorAll('button[aria-label]')).filter(function(b){
-                return rx.test(b.getAttribute('aria-label') || '') && !b.closest(bubble);
-            }).length;
+            var n = Array.from(r.querySelectorAll('button[data-pel-click="chat_remove_attachment_click"], button[aria-label]'))
+                .filter(isRemoveBtn).length;
             if (n) return n;
         }
-        return 0;
+        return Array.from(document.querySelectorAll('button[data-pel-click="chat_remove_attachment_click"], button[aria-label]'))
+            .filter(isRemoveBtn).length;
     })()"""
 
     _COMPOSER_ALERT_JS = "(function(){" + _COMPOSER_ROOTS_JS + """
@@ -3069,6 +3086,22 @@ class MuseEngine:
                             raise MuseGenerationError("附加参考素材失败，已停止生成") from e
                     time.sleep(0.3)
                 else:
+                    try:
+                        diag = self.page.js(
+                            "(function(){"
+                            "var ins=[].slice.call(document.querySelectorAll('input[type=\"file\"]'))"
+                            ".map(function(x){return (x.files&&x.files.length)||0;});"
+                            "var rms=[].slice.call(document.querySelectorAll('button[data-pel-click=\"chat_remove_attachment_click\"],button[aria-label]'))"
+                            ".map(function(b){return (b.getAttribute('data-pel-click')||'')+':'+(b.getAttribute('aria-label')||'');})"
+                            ".filter(function(s){return /remove|移除|删除|attachment/i.test(s);}).slice(0,10);"
+                            "var alerts=[].slice.call(document.querySelectorAll('[role=\"alert\"],[role=\"status\"]'))"
+                            ".map(function(e){return (e.innerText||'').trim();}).filter(Boolean).slice(0,5);"
+                            "return JSON.stringify({inputs:ins,removes:rms,alerts:alerts});"
+                            "})()"
+                        )
+                        log.warning("参考素材上传未确认诊断信息（%d/%d）: %s", attached_count, len(file_paths), diag)
+                    except Exception:  # noqa: BLE001
+                        pass
                     raise MuseGenerationError(
                         f"参考素材上传未确认（{attached_count}/{len(file_paths)}），已停止生成")
                 if expected < len(file_paths):
